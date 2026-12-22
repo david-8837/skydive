@@ -608,16 +608,41 @@ class MySkydiveApp:
             cv.itemconfigure(bg_id, image=photo)
             cv.coords(chev_id, w - 22, h // 2 - 3, w - 17, h // 2 + 2, w - 12, h // 2 - 3)
 
+        def _set_chevron(opened: bool):
+            w = max(100, cv.winfo_width())
+            if opened:
+                cv.coords(chev_id, w - 22, h // 2 + 2, w - 17, h // 2 - 3, w - 12, h // 2 + 2)
+            else:
+                cv.coords(chev_id, w - 22, h // 2 - 3, w - 17, h // 2 + 2, w - 12, h // 2 - 3)
+
         def _close_popup():
             import time
             pop = holder[1]
-            if pop is not None:
+            if pop is None:
+                return
+            holder[1] = None
+            holder[2] = time.monotonic()
+            _set_chevron(False)
+            # Symmetric ease-in fold-up + fade-out
+            def _fade_out(step: int = 0):
                 try:
-                    pop.destroy()
+                    if not pop.winfo_exists():
+                        return
+                    t = min(1.0, step / 4.0)
+                    ease = t * t
+                    pop.attributes("-alpha", max(0.0, 1.0 - ease))
+                    cur_h = max(12, int(pop._target_h * (1.0 - ease * 0.35)))
+                    pop.geometry(f"{pop._target_w}x{cur_h}+{pop._target_x}+{pop._target_y}")
+                    if step < 4:
+                        self.root.after(14, lambda s=step + 1: _fade_out(s))
+                    else:
+                        pop.destroy()
                 except Exception:
-                    pass
-                holder[1] = None
-                holder[2] = time.monotonic()
+                    try:
+                        pop.destroy()
+                    except Exception:
+                        pass
+            _fade_out(0)
 
         def _pick(val: str):
             var.set(val)
@@ -644,10 +669,33 @@ class MySkydiveApp:
             pop = tk.Toplevel(self.root)
             pop.overrideredirect(True)
             pop.attributes("-topmost", True)
+            pop.attributes("-alpha", 0.0)
             pop.configure(bg=CARD_BG)
-            pop.geometry(f"{w}x{pop_h}+{x}+{y}")
+            pop._target_w = w
+            pop._target_h = pop_h
+            pop._target_x = x
+            pop._target_y = y
+            start_h = max(24, int(pop_h * 0.65))
+            pop.geometry(f"{w}x{start_h}+{x}+{y - 4}")
             _apply_rounded_corners(pop)
             holder[1] = pop
+            _set_chevron(True)
+
+            def _anim_in(step: int = 0):
+                try:
+                    if not pop.winfo_exists() or holder[1] is not pop:
+                        return
+                    t = min(1.0, step / 6.0)
+                    ease = 1.0 - (1.0 - t) ** 3  # smooth cubic ease-out
+                    cur_h = int(start_h + (pop_h - start_h) * ease)
+                    cur_y = int((y - 4) + 4 * ease)
+                    pop.geometry(f"{w}x{cur_h}+{x}+{cur_y}")
+                    pop.attributes("-alpha", min(1.0, 0.2 + 0.8 * ease))
+                    if step < 6:
+                        self.root.after(14, lambda s=step + 1: _anim_in(s))
+                except Exception:
+                    pass
+            _anim_in(0)
 
             pcv = tk.Canvas(pop, width=w, height=pop_h, bg=CARD_BG, highlightthickness=0)
             pcv.pack(fill="both", expand=True)
