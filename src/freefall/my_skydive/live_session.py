@@ -389,17 +389,11 @@ class RealTimeLiveSession:
 
         ops: list[ActionOp] = []
         if name == "click_at":
+            # Execute immediately using Gemini Live's own coordinates (0 ms extra latency!).
+            # (Removed per-click PowerShell UIA cold-start + second HTTPS round-trip that added 3-6 s lag
+            # and occasionally matched the wrong element by substring.)
             x = float(args.get("x", 500))
             y = float(args.get("y", 500))
-            target_desc = str(args.get("target", "")).strip()
-            if target_desc:
-                # 1st: exact native Windows UI Automation element lookup (password-safe)
-                uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
-                if uia_hit is not None:
-                    x, y, _matched = uia_hit
-                else:
-                    # 2nd fallback: full-res Gemini vision precision grounding
-                    x, y = self._ground_target(target_desc, x, y)
             btn = str(args.get("button", "left")).lower()
             kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
             ops.append(ActionOp(kind=kind, x=x, y=y))
