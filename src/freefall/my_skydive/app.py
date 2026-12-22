@@ -599,7 +599,7 @@ class MySkydiveApp:
         bg_id = cv.create_image(0, 0, anchor="nw")
         lbl_id = cv.create_text(14, h // 2, text=var.get(), fill=FG, font=("Segoe UI", 10), anchor="w")
         chev_id = cv.create_line(0, 0, 0, 0, 0, 0, fill=FG_MUTED, width=2, capstyle="round", joinstyle="round")
-        holder: list = [None, None]  # [pill_photo, active_popup]
+        holder: list = [None, None, 0.0]  # [pill_photo, active_popup, closed_at]
 
         def _draw(_e=None):
             w = max(100, cv.winfo_width())
@@ -609,6 +609,7 @@ class MySkydiveApp:
             cv.coords(chev_id, w - 22, h // 2 - 3, w - 17, h // 2 + 2, w - 12, h // 2 - 3)
 
         def _close_popup():
+            import time
             pop = holder[1]
             if pop is not None:
                 try:
@@ -616,6 +617,7 @@ class MySkydiveApp:
                 except Exception:
                     pass
                 holder[1] = None
+                holder[2] = time.monotonic()
 
         def _pick(val: str):
             var.set(val)
@@ -625,8 +627,12 @@ class MySkydiveApp:
                 on_change(val)
 
         def _open(_e=None):
+            import time
             if holder[1] is not None:
                 _close_popup()
+                return
+            # Prevent FocusOut-then-click from immediately re-opening on the same tap
+            if (time.monotonic() - holder[2]) < 0.25:
                 return
             w = max(180, cv.winfo_width())
             row_h = 30
@@ -656,7 +662,7 @@ class MySkydiveApp:
                 cy = pad_y + idx * row_h + row_h // 2
                 chk = "✓" if v == var.get() else ""
                 cid = pcv.create_text(14, cy, text=chk, fill=BLUE, font=("Segoe UI", 9, "bold"), anchor="w")
-                tid = pcv.create_text(30, cy, text=v, fill=FG, font=("Segoe UI", 10), anchor="w")
+                tid = pcv.create_text(34, cy, text=v, fill=FG, font=("Segoe UI", 10), anchor="w")
                 row_texts.append((cid, tid, v))
 
             def _on_move(ev):
