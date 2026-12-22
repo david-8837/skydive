@@ -26,17 +26,17 @@ from .settings import (
     set_external_api_key,
 )
 
-# Sleek dark palette unified with the user's mint-green logo
-SIDEBAR_BG = "#1C1D20"
-CONTENT_BG = "#141518"
-CARD_BG = "#1F2024"
-CARD_SELECTED_BG = "#142923"
-INPUT_BG = "#2A2C32"
-DIVIDER = "#2E3036"
+# Neutral graphite palette matched closely to Muelle + user's mint-green logo accent
+SIDEBAR_BG = "#28282B"
+CONTENT_BG = "#1E1E20"
+CARD_BG = "#2B2B2E"
+CARD_SELECTED_BG = "#1D2F29"
+INPUT_BG = "#3A3A3E"
+DIVIDER = "#3C3C40"
 BLUE = "#10B981"       # primary mint/emerald accent matching logo
 BLUE_HOVER = "#059669"
 FG = "#F5F5F7"
-FG_MUTED = "#98A2B3"
+FG_MUTED = "#98989D"
 GREEN = "#34D399"
 AMBER = "#FBBF24"
 
@@ -49,6 +49,23 @@ NAV_ITEMS = (
     ("instructions", "Instructions", "#38BDF8", "✎"),
     ("about", "About", "#64748B", "ⓘ"),
 )
+
+
+def _apply_rounded_corners(win: tk.Misc) -> None:
+    """Apply native Windows 11 smooth rounded corners + drop shadow to a borderless window."""
+    if sys.platform != "win32":
+        return
+    try:
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        # 33 = DWMWA_WINDOW_CORNER_PREFERENCE, 2 = DWMWCP_ROUND
+        pref = ctypes.c_int(2)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        # Subtle dark border color matching DIVIDER (34 = DWMWA_BORDER_COLOR, BGR 0x00403C3C)
+        border_bgr = ctypes.c_uint(0x00403C3C)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border_bgr), ctypes.sizeof(border_bgr))
+    except Exception:
+        pass
 
 
 def _apply_dark_titlebar(win: tk.Misc) -> None:
@@ -101,6 +118,7 @@ class MySkydiveApp:
 
         self._shell = tk.Frame(self.root, bg=CONTENT_BG)
         self._shell.pack(fill="both", expand=True, padx=1, pady=1)
+        _apply_rounded_corners(self.root)
 
         # Apply custom mint-green cloud-cursor logo as window/taskbar icon
         self._app_icon = None
