@@ -382,6 +382,7 @@ class RealTimeLiveSession:
             is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
             on_cursor=self.on_cursor,
             confirm_fn=self.confirm_fn,
+            confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
         )
         return {"ok": count > 0, "result": msg or f"Ran {name} ({count} step)."}
 

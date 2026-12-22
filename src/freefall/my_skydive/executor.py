@@ -293,6 +293,7 @@ def execute_actions(
     on_cursor: Callable[[int, int, str], None] | None = None,
     on_say: Callable[[str], None] | None = None,
     confirm_fn: Callable[[str], bool] | None = None,
+    confirm_close_shortcuts: bool = True,
     dry_run: bool = False,
 ) -> tuple[int, str, bool]:
     """Execute a list of ActionOps safely.
@@ -303,8 +304,9 @@ def execute_actions(
     last_msg = ""
     saw_done = False
 
-    # Sensitive keyboard shortcut guard
-    dangerous_combos = {"alt+f4", "ctrl+w", "shift+delete", "shift+del"}
+    # Irreversible delete combos ALWAYS ask confirmation.
+    always_confirm_combos = {"shift+delete", "shift+del"}
+    close_combos = {"alt+f4", "ctrl+w"}
 
     for op in ops:
         if is_stopped():
@@ -359,8 +361,11 @@ def execute_actions(
                     return executed, "Stopped safely.", saw_done
             executed += 1
         elif op.kind == "press":
-            if op.text.lower() in dangerous_combos and confirm_fn:
-                if not confirm_fn(f"Press shortcut '{op.text}'?"):
+            combo_l = op.text.lower()
+            needs_ask = (combo_l in always_confirm_combos) or (confirm_close_shortcuts and combo_l in close_combos)
+            if needs_ask and confirm_fn:
+                label = f"Press '{op.text}'?" + (" (closes tab/window)" if combo_l in close_combos else " (permanent delete)")
+                if not confirm_fn(label):
                     return executed, "Cancelled by user.", saw_done
             if not dry_run:
                 _win32_press_combo(op.text)

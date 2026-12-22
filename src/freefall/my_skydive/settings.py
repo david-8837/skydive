@@ -96,6 +96,7 @@ class AppSettings:
     user_name: str = ""
     user_role: str = ""
     user_bio: str = ""
+    confirm_close_shortcuts: bool = True  # Ctrl+W / Alt+F4 prompt; send/delete/buy/pay/password stay ALWAYS ON
 
     def normalized(self) -> "AppSettings":
         if self.provider not in VALID_PROVIDERS:

@@ -213,6 +213,7 @@ class MySkydiveApp:
         self.user_name_var = tk.StringVar(value=self.settings.user_name)
         self.user_role_var = tk.StringVar(value=self.settings.user_role)
         self.user_bio_text = self.settings.user_bio
+        self.confirm_close_var = tk.BooleanVar(value=self.settings.confirm_close_shortcuts)
         self._bio_widget: tk.Text | None = None
         self.custom_instructions_text = self.settings.custom_instructions
         self.status_var = tk.StringVar(value="Ready to launch")
@@ -947,11 +948,44 @@ class MySkydiveApp:
             pbox, "Limit capture to one app",
             lambda f: self._rounded_entry(f, self.private_var),
         )
+
+        sbox = self._group_box("Safety checks")
+        tfr = tk.Frame(sbox, bg=CARD_BG, pady=4)
+        tfr.pack(fill="x")
         tk.Label(
-            pbox,
-            text="Consent is always asked before anything is captured or sent. Confirmations before send, delete, buy, pay, or password actions are permanently enabled.",
+            tfr, text="Ask before closing tabs/windows (Ctrl+W, Alt+F4)",
+            fg=FG, bg=CARD_BG, anchor="w", font=("Segoe UI", 9, "bold")
+        ).pack(side="left")
+
+        # Sleek macOS-style pill toggle switch (like Muelle!)
+        sw_cv = tk.Canvas(tfr, width=44, height=24, bg=CARD_BG, highlightthickness=0, cursor="hand2")
+        sw_cv.pack(side="right")
+
+        def _render_switch():
+            sw_cv.delete("all")
+            on = bool(self.confirm_close_var.get())
+            im = Image.new("RGBA", (44 * 4, 24 * 4), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle((0, 0, 44 * 4 - 1, 24 * 4 - 1), radius=12 * 4, fill=GREEN if on else "#48484D")
+            kx = (24 * 4) if on else (4 * 4)
+            d.ellipse((kx, 3 * 4, kx + 18 * 4, 21 * 4), fill="#FFFFFF")
+            photo = ImageTk.PhotoImage(im.resize((44, 24), Image.Resampling.LANCZOS), master=self.root)
+            sw_cv._photo = photo
+            sw_cv.create_image(0, 0, anchor="nw", image=photo)
+
+        def _toggle_switch(_e=None):
+            self.confirm_close_var.set(not self.confirm_close_var.get())
+            _render_switch()
+
+        sw_cv.bind("<Button-1>", _toggle_switch)
+        _render_switch()
+
+        tk.Frame(sbox, bg=DIVIDER, height=1).pack(fill="x", pady=6)
+        tk.Label(
+            sbox,
+            text="Always ON (locked for safety): confirmations before sending messages, deleting files, buying, paying, typing passwords, and double-Esc emergency stop.",
             fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w", justify="left", wraplength=540
-        ).pack(fill="x", pady=(6, 0))
+        ).pack(fill="x")
 
     def _render_instructions(self) -> None:
         self._section_title("Custom Instructions", "These rules are added to every request sent to your AI model.")
@@ -1020,6 +1054,7 @@ class MySkydiveApp:
         self.settings.user_name = self.user_name_var.get().strip()
         self.settings.user_role = self.user_role_var.get().strip()
         self.settings.user_bio = self.user_bio_text
+        self.settings.confirm_close_shortcuts = bool(self.confirm_close_var.get())
         save_settings(self.settings)
 
         if self.new_key_var.get().strip():
@@ -1045,7 +1080,7 @@ class MySkydiveApp:
             f"    Model: gemini-4-live (Real-time)\n\n"
             "Do you agree to continue?"
         )
-        ok = messagebox.askyesno(f"{APP_NAME} — Privacy Consent", msg, parent=self.root)
+        ok = self._show_confirm_dialog("Privacy Consent", msg, allow_text="I Agree", cancel_text="Cancel")
         if ok:
             self.settings.mark_consent_accepted()
             save_settings(self.settings)
@@ -1064,6 +1099,68 @@ class MySkydiveApp:
             self.stop_session()
         else:
             self.start_session()
+
+    def _show_confirm_dialog(self, title: str, message: str, *, allow_text: str = "Allow", cancel_text: str = "Cancel") -> bool:
+        """Sleek dark macOS-style rounded confirmation dialog (replaces ugly white messagebox)."""
+        result = [False]
+        dlg = tk.Toplevel(self.root)
+        dlg.overrideredirect(True)
+        dlg.attributes("-topmost", True)
+        dlg.configure(bg=DIVIDER)
+        dw, dh = 390, 178
+        sw = dlg.winfo_screenwidth()
+        sh = dlg.winfo_screenheight()
+        dlg.geometry(f"{dw}x{dh}+{(sw - dw) // 2}+{(sh - dh) // 2}")
+        _apply_rounded_corners(dlg)
+
+        card = tk.Frame(dlg, bg="#242427", padx=22, pady=18)
+        card.pack(fill="both", expand=True, padx=1, pady=1)
+
+        hdr = tk.Frame(card, bg="#242427")
+        hdr.pack(fill="x")
+        badge = Image.new("RGBA", (28 * 4, 28 * 4), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(badge)
+        bd.ellipse((2, 2, 28 * 4 - 3, 28 * 4 - 3), fill=BLUE)
+        bd.text((14 * 4, 13 * 4), "?", fill="#FFFFFF", anchor="mm")
+        badge_photo = ImageTk.PhotoImage(badge.resize((28, 28), Image.Resampling.LANCZOS), master=dlg)
+        dlg._badge = badge_photo
+        tk.Label(hdr, image=badge_photo, bg="#242427").pack(side="left", padx=(0, 10))
+        tk.Label(hdr, text=title, fg=FG, bg="#242427", font=("Segoe UI", 12, "bold"), anchor="w").pack(side="left")
+
+        tk.Label(
+            card, text=message, fg=FG_MUTED, bg="#242427",
+            font=("Segoe UI", 9), anchor="w", justify="left", wraplength=340
+        ).pack(fill="x", pady=(10, 14))
+
+        bfr = tk.Frame(card, bg="#242427")
+        bfr.pack(fill="x")
+
+        def choose(val: bool):
+            result[0] = val
+            dlg.destroy()
+
+        # Rounded Allow (blue) & Cancel (graphite, safe default) buttons
+        allow_cv = tk.Canvas(bfr, width=96, height=34, bg="#242427", highlightthickness=0, cursor="hand2")
+        allow_cv.pack(side="right", padx=(8, 0))
+        allow_img = ImageTk.PhotoImage(_round_rect_img(96, 34, 8, BLUE, None, 0, "#242427"), master=dlg)
+        allow_cv.create_image(0, 0, anchor="nw", image=allow_img)
+        allow_cv.create_text(48, 17, text=allow_text, fill="#FFFFFF", font=("Segoe UI", 9, "bold"))
+        allow_cv.bind("<Button-1>", lambda _e: choose(True))
+
+        cancel_cv = tk.Canvas(bfr, width=96, height=34, bg="#242427", highlightthickness=0, cursor="hand2")
+        cancel_cv.pack(side="right")
+        cancel_img = ImageTk.PhotoImage(_round_rect_img(96, 34, 8, INPUT_BG, "#48484D", 1, "#242427"), master=dlg)
+        cancel_cv.create_image(0, 0, anchor="nw", image=cancel_img)
+        cancel_cv.create_text(48, 17, text=cancel_text, fill=FG, font=("Segoe UI", 9, "bold"))
+        cancel_cv.bind("<Button-1>", lambda _e: choose(False))
+        dlg._btns = (allow_img, cancel_img)
+
+        dlg.bind("<Escape>", lambda _e: choose(False))
+        dlg.bind("<Return>", lambda _e: choose(False))  # safe default: Cancel
+        dlg.grab_set()
+        dlg.focus_force()
+        self.root.wait_window(dlg)
+        return result[0]
 
     def start_session(self) -> None:
         self.save_from_form()
@@ -1086,11 +1183,11 @@ class MySkydiveApp:
             ans = [False]
             def show():
                 try:
-                    ans[0] = messagebox.askyesno(
-                        f"{APP_NAME} — Confirm Action",
+                    ans[0] = self._show_confirm_dialog(
+                        "Confirm Action",
                         prompt_text,
-                        default="no",
-                        parent=self.island.win,
+                        allow_text="Allow",
+                        cancel_text="Cancel",
                     )
                 finally:
                     ev.set()
@@ -1121,7 +1218,7 @@ class MySkydiveApp:
     def send_text_to_live(self, text: str) -> None:
         reason = requires_confirmation(text)
         if reason:
-            ok = messagebox.askyesno(f"{APP_NAME} — Confirm Action", f"{reason}\n\nRequest: {text}", default="no", parent=self.island.win)
+            ok = self._show_confirm_dialog("Confirm Action", f"{reason}\n\nRequest: {text}", allow_text="Allow", cancel_text="Cancel")
             if not ok:
                 self.island.show_reply("Cancelled.", auto_hide_ms=2500)
                 return
