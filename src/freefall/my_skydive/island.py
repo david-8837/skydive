@@ -28,11 +28,13 @@ TRANS_KEY_RGB = (2, 3, 4)
 LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
 
 
-def _strip_dark_halo(img: Image.Image, alpha_cutoff: int = 185) -> Image.Image:
+def _strip_dark_halo(img: Image.Image, alpha_cutoff: int = 185, *, use_colorkey: bool = True) -> Image.Image:
     """Prevent Tk colorkey transparency from creating black anti-alias halos.
 
-    Any pixel with alpha < alpha_cutoff becomes pure TRANS_KEY (100% transparent);
-    visible edge pixels stay fully opaque with their TRUE color (never blended with black!).
+    When `use_colorkey=True` (bottom-most pill layer): low-alpha pixels become
+    pure TRANS_KEY so Windows makes them 100% transparent with zero dark fringe.
+    When `use_colorkey=False` (logo drawn on top of the pill): low-alpha pixels
+    stay alpha=0 so the logo's transparent corners NEVER punch a hole in the pill!
     """
     rgba = img.convert("RGBA")
     px = rgba.load()
@@ -41,7 +43,10 @@ def _strip_dark_halo(img: Image.Image, alpha_cutoff: int = 185) -> Image.Image:
         for x in range(w):
             r, g, b, a = px[x, y]
             if a < alpha_cutoff:
-                px[x, y] = (TRANS_KEY_RGB[0], TRANS_KEY_RGB[1], TRANS_KEY_RGB[2], 255)
+                if use_colorkey:
+                    px[x, y] = (TRANS_KEY_RGB[0], TRANS_KEY_RGB[1], TRANS_KEY_RGB[2], 255)
+                else:
+                    px[x, y] = (0, 0, 0, 0)
             else:
                 px[x, y] = (r, g, b, 255)
     return rgba
@@ -205,7 +210,9 @@ class DynamicIsland:
             try:
                 base_im = Image.open(LOGO_PATH).convert("RGBA")
                 resized = base_im.resize((78, 78), Image.Resampling.LANCZOS)
-                self._logo_img = ImageTk.PhotoImage(_strip_dark_halo(resized, alpha_cutoff=210), master=self.win)
+                self._logo_img = ImageTk.PhotoImage(
+                    _strip_dark_halo(resized, alpha_cutoff=210, use_colorkey=False), master=self.win
+                )
             except Exception:
                 self._logo_img = None
 
