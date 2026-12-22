@@ -174,7 +174,7 @@ class TeachOverlay:
             )
             self.win.after(22, lambda s=step + 1: _pulse_ripple(cx, cy, s))
 
-        total = 10
+        total = 6  # snappy ~80ms glide so cursor tip lands right as the click ripple fires!
         def _glide(step: int = 0) -> None:
             t = min(1.0, step / total)
             ease = 1.0 - (1.0 - t) ** 3
@@ -185,7 +185,7 @@ class TeachOverlay:
                 self.canvas.coords(self._cursor_item, cx - 4, cy - 3)
                 self.canvas.tag_raise(self._cursor_item)
             if step < total:
-                self._cursor_anim_job = self.win.after(14, lambda s=step + 1: _glide(s))
+                self._cursor_anim_job = self.win.after(12, lambda s=step + 1: _glide(s))
             else:
                 self._cursor_anim_job = None
                 _pulse_ripple(x, y, 0)

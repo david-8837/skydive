@@ -36,7 +36,7 @@ from .uia_helper import find_element_center
 
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
-FRAME_INTERVAL_S = 1.2
+FRAME_INTERVAL_S = 1.0
 
 # Known friendly Windows app aliases for safe open_app()
 _APP_ALIASES: dict[str, str] = {
@@ -596,8 +596,8 @@ class RealTimeLiveSession:
                         self._force_frame.clear()
                         last_sent = now
                         try:
-                            # Run capture off the asyncio loop so incoming audio NEVER pauses/stutters!
-                            frame, _ms = await asyncio.to_thread(capture_screen_jpeg, 1280, 72)
+                            # Run sharp 1440px capture off the asyncio loop so voice audio NEVER pauses!
+                            frame, _ms = await asyncio.to_thread(capture_screen_jpeg, 1440, 78)
                             msg = {
                                 "realtimeInput": {
                                     "video": {

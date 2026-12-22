@@ -347,6 +347,9 @@ def execute_actions(
             sx, sy = norm_to_screen(op.x, op.y, screen_w, screen_h)
             if on_cursor:
                 on_cursor(sx, sy, op.kind)
+                if not dry_run and op.kind in ("click", "double", "right"):
+                    # Brief sync so the green AI cursor tip arrives on the target right as the click fires
+                    time.sleep(0.08)
             if not dry_run:
                 if op.kind == "move":
                     _win32_move(sx, sy)
