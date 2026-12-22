@@ -161,7 +161,7 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
     return draw_tools + [
         ToolSpec(
             name="open_app",
-            description="Open a Windows application by name (e.g. 'notepad', 'calculator', 'chrome', 'brave', 'settings', 'explorer').",
+            description="Open any Windows app, Desktop shortcut, or website directly by name (e.g. 'youtube', 'gmail', 'github', 'notepad', 'calculator', 'chrome', 'brave', 'settings', 'explorer', 'canva', 'figma'). For YouTube, pass name='youtube' (not 'chrome').",
             parameters={
                 "type": "object",
                 "properties": {"name": {"type": "string"}},
