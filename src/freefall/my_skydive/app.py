@@ -538,25 +538,92 @@ class MySkydiveApp:
             cv.bind("<Button-1>", lambda _e, v=value: select(v))
             entries.append((value, cv, [bg_id, ic_id], img_on, img_off, card_ic_on, card_ic_off))
 
-    def _dark_dropdown(self, parent: tk.Frame, var: tk.StringVar, values: tuple[str, ...], on_change=None) -> tk.OptionMenu:
-        """Sleek dark dropdown menu (avoids bright white native Windows Combobox)."""
-        def _picked(val: str):
+    def _rounded_entry(
+        self, parent: tk.Misc, var: tk.StringVar, *, show: str = "", width: int | None = None
+    ) -> tk.Canvas:
+        """Smooth rounded pill text entry with mint-green focus border."""
+        h = 34
+        cv = tk.Canvas(parent, height=h, bg=CARD_BG, highlightthickness=0, width=width or 220)
+        entry = tk.Entry(
+            cv, textvariable=var, show=show, bg=INPUT_BG, fg=FG,
+            insertbackground=FG, relief="flat", font=("Segoe UI", 10), bd=0,
+        )
+        win_id = cv.create_window(12, h // 2, anchor="w", window=entry)
+        bg_id = cv.create_image(0, 0, anchor="nw")
+        cv.tag_lower(bg_id)
+        holder: list = [None, None]
+        focused = [False]
+
+        def _draw(_e=None):
+            w = max(80, cv.winfo_width())
+            cv.itemconfigure(win_id, width=max(40, w - 24))
+            outline = BLUE if focused[0] else "#48484D"
+            photo = ImageTk.PhotoImage(
+                _round_rect_img(w, h, 8, INPUT_BG, outline, 1, CARD_BG),
+                master=self.root,
+            )
+            holder[0] = photo
+            cv.itemconfigure(bg_id, image=photo)
+
+        entry.bind("<FocusIn>", lambda _e: (focused.__setitem__(0, True), _draw()))
+        entry.bind("<FocusOut>", lambda _e: (focused.__setitem__(0, False), _draw()))
+        cv.bind("<Configure>", _draw)
+        holder[1] = entry
+        cv._holder = holder  # keep GC alive
+        return cv
+
+    def _rounded_button(
+        self, parent: tk.Misc, text: str, command, *, fill: str = INPUT_BG,
+        outline: str | None = "#48484D", fg: str = FG, width: int = 120, height: int = 34,
+    ) -> tk.Canvas:
+        """Smooth anti-aliased rounded button with hover and pointer-down feedback."""
+        cv = tk.Canvas(parent, width=width, height=height, bg=CARD_BG, highlightthickness=0, cursor="hand2")
+        img_idle = ImageTk.PhotoImage(_round_rect_img(width, height, 8, fill, outline, 1 if outline else 0, CARD_BG), master=self.root)
+        hover_fill = BLUE_HOVER if fill == BLUE else "#46464B"
+        img_hov = ImageTk.PhotoImage(_round_rect_img(width, height, 8, hover_fill, outline, 1 if outline else 0, CARD_BG), master=self.root)
+        bg_id = cv.create_image(0, 0, anchor="nw", image=img_idle)
+        tid = cv.create_text(width // 2, height // 2, text=text, fill=fg, font=("Segoe UI", 9, "bold"))
+        cv.bind("<Enter>", lambda _e: cv.itemconfigure(bg_id, image=img_hov))
+        cv.bind("<Leave>", lambda _e: cv.itemconfigure(bg_id, image=img_idle))
+        cv.bind("<ButtonPress-1>", lambda _e: cv.coords(tid, width // 2, height // 2 + 1))
+        cv.bind("<ButtonRelease-1>", lambda _e: (cv.coords(tid, width // 2, height // 2), command()))
+        cv._imgs = (img_idle, img_hov)
+        return cv
+
+    def _dark_dropdown(self, parent: tk.Frame, var: tk.StringVar, values: tuple[str, ...], on_change=None) -> tk.Canvas:
+        """Sleek rounded pill dropdown with clean white chevron (no sharp Windows arrow box)."""
+        h = 34
+        cv = tk.Canvas(parent, height=h, bg=CARD_BG, highlightthickness=0, cursor="hand2", width=220)
+        bg_id = cv.create_image(0, 0, anchor="nw")
+        lbl_id = cv.create_text(14, h // 2, text=var.get(), fill=FG, font=("Segoe UI", 10), anchor="w")
+        chev_id = cv.create_line(0, 0, 0, 0, 0, 0, fill=FG_MUTED, width=2, capstyle="round", joinstyle="round")
+        holder: list = [None]
+
+        def _draw(_e=None):
+            w = max(100, cv.winfo_width())
+            photo = ImageTk.PhotoImage(_round_rect_img(w, h, 8, INPUT_BG, "#48484D", 1, CARD_BG), master=self.root)
+            holder[0] = photo
+            cv.itemconfigure(bg_id, image=photo)
+            cv.coords(chev_id, w - 22, h // 2 - 3, w - 17, h // 2 + 2, w - 12, h // 2 - 3)
+
+        menu = tk.Menu(cv, tearoff=0, bg=CARD_BG, fg=FG, activebackground=BLUE, activeforeground="#FFFFFF", borderwidth=0, font=("Segoe UI", 10))
+        def _pick(val: str):
             var.set(val)
+            cv.itemconfigure(lbl_id, text=val)
             if on_change:
                 on_change(val)
+        for v in values:
+            menu.add_command(label=f"  {v}  ", command=lambda val=v: _pick(val))
 
-        om = tk.OptionMenu(parent, var, *values, command=_picked)
-        om.configure(
-            bg=INPUT_BG, fg=FG, activebackground=DIVIDER, activeforeground=FG,
-            highlightthickness=1, highlightbackground=DIVIDER, relief="flat",
-            font=("Segoe UI", 10), anchor="w", cursor="hand2", bd=0,
-        )
-        menu = om["menu"]
-        menu.configure(
-            bg=CARD_BG, fg=FG, activebackground=BLUE, activeforeground="#FFFFFF",
-            borderwidth=0, font=("Segoe UI", 10),
-        )
-        return om
+        def _open(_e=None):
+            x = cv.winfo_rootx()
+            y = cv.winfo_rooty() + cv.winfo_height() + 2
+            menu.tk_popup(x, y)
+
+        cv.bind("<Configure>", _draw)
+        cv.bind("<Button-1>", _open)
+        cv._holder = holder
+        return cv
 
     def _setting_row(self, parent: tk.Frame, label: str, make_widget, divider_after: bool = False) -> tk.Widget:
         fr = tk.Frame(parent, bg=CARD_BG, pady=6)
@@ -611,7 +678,7 @@ class MySkydiveApp:
         )
         self._setting_row(
             box, "Model name",
-            lambda f: tk.Entry(f, textvariable=self.model_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+            lambda f: self._rounded_entry(f, self.model_var),
         )
 
         tk.Label(self.content, text="Model speed", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", pady=(10, 0))
@@ -640,14 +707,12 @@ class MySkydiveApp:
         cfr = tk.Frame(box, bg=CARD_BG, pady=6)
         cfr.pack(fill="x")
         tk.Label(cfr, text="Teach note text color", fg=FG, bg=CARD_BG, width=22, anchor="w", font=("Segoe UI", 10)).pack(side="left")
-        tk.Button(
-            cfr, text="Pick Color…", command=self._pick_color,
-            bg=INPUT_BG, fg=FG, activebackground=DIVIDER, activeforeground=FG,
-            relief="flat", padx=12, pady=4, cursor="hand2"
-        ).pack(side="right")
-        tk.Entry(cfr, textvariable=self.color_var, bg=INPUT_BG, fg=FG, width=10, relief="flat", font=("Segoe UI", 10)).pack(side="right", padx=8, ipady=2)
-        self._color_swatch = tk.Frame(cfr, bg=self.color_var.get(), width=22, height=22, highlightbackground=DIVIDER, highlightthickness=1)
+        self._rounded_button(cfr, "Pick Color…", self._pick_color, width=106, height=32).pack(side="right")
+        self._rounded_entry(cfr, self.color_var, width=104).pack(side="right", padx=8)
+        self._color_swatch = tk.Canvas(cfr, width=24, height=24, bg=CARD_BG, highlightthickness=0)
         self._color_swatch.pack(side="right", padx=(0, 4))
+        self._swatch_img = ImageTk.PhotoImage(_round_rect_img(24, 24, 6, self.color_var.get(), "#48484D", 1, CARD_BG), master=self.root)
+        self._swatch_item = self._color_swatch.create_image(0, 0, anchor="nw", image=self._swatch_img)
 
         pbox = self._group_box("Live preview")
         if self._sidebar_logo is not None:
@@ -666,11 +731,10 @@ class MySkydiveApp:
                 fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
             ).pack(fill="x", pady=(0, 8))
 
-        tk.Button(
-            pbox, text="Preview Dynamic Island",
-            command=lambda: (self.island.show(), self.island.set_status("Listening"), self.island.show_reply("Yes, I can hear you!", auto_hide_ms=4000)),
-            bg=BLUE, fg="#FFFFFF", activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
-            relief="flat", padx=16, pady=7, font=("Segoe UI", 9, "bold"), cursor="hand2"
+        self._rounded_button(
+            pbox, "Preview Dynamic Island",
+            lambda: (self.island.show(), self.island.set_status("Listening"), self.island.show_reply("Yes, I can hear you!", auto_hide_ms=4000)),
+            fill=BLUE, outline=None, fg="#FFFFFF", width=190, height=36,
         ).pack(anchor="w", pady=(6, 0))
 
     def _render_shortcuts(self) -> None:
@@ -679,12 +743,12 @@ class MySkydiveApp:
         box = self._group_box("Custom shortcuts")
         self._setting_row(
             box, "Open / type shortcut",
-            lambda f: tk.Entry(f, textvariable=self.hotkey_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+            lambda f: self._rounded_entry(f, self.hotkey_var),
             divider_after=True,
         )
         self._setting_row(
             box, "Pause / resume shortcut",
-            lambda f: tk.Entry(f, textvariable=self.vt_hotkey_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+            lambda f: self._rounded_entry(f, self.vt_hotkey_var),
         )
 
         sbox = self._group_box("Emergency stop (always on)")
@@ -707,13 +771,13 @@ class MySkydiveApp:
         status_lbl.pack(fill="x", pady=(0, 6))
         self._setting_row(
             kbox, "New API key (optional)",
-            lambda f: tk.Entry(f, textvariable=self.new_key_var, show="*", bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+            lambda f: self._rounded_entry(f, self.new_key_var, show="*"),
         )
 
         pbox = self._group_box("Screen privacy")
         self._setting_row(
             pbox, "Limit capture to one app",
-            lambda f: tk.Entry(f, textvariable=self.private_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+            lambda f: self._rounded_entry(f, self.private_var),
         )
         tk.Label(
             pbox,
@@ -751,7 +815,8 @@ class MySkydiveApp:
         if chosen and chosen[1]:
             self.color_var.set(chosen[1])
             if hasattr(self, "_color_swatch") and self._color_swatch.winfo_exists():
-                self._color_swatch.configure(bg=chosen[1])
+                self._swatch_img = ImageTk.PhotoImage(_round_rect_img(24, 24, 6, chosen[1], "#48484D", 1, CARD_BG), master=self.root)
+                self._color_swatch.itemconfigure(self._swatch_item, image=self._swatch_img)
 
     def _start_hotkeys(self) -> None:
         if hasattr(self, "hotkeys") and self.hotkeys:
