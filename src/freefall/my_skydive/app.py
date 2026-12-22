@@ -8,7 +8,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import colorchooser, messagebox, ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from . import APP_CREDIT, APP_NAME, APP_VERSION, LICENSE_TEXT
 from .hotkeys import GlobalHotkeyListener
@@ -49,6 +49,44 @@ NAV_ITEMS = (
     ("instructions", "Instructions", "#38BDF8", "✎"),
     ("about", "About", "#64748B", "ⓘ"),
 )
+
+
+def _round_rect_img(
+    width: int,
+    height: int,
+    radius: int,
+    fill: str,
+    outline: str | None = None,
+    border_w: int = 1,
+    bg: str = CONTENT_BG,
+    check: bool = False,
+) -> Image.Image:
+    """Render a crisp 4x supersampled rounded rectangle (with optional checkmark circle)."""
+    s = 4
+    W, H = max(1, width) * s, max(1, height) * s
+    img = Image.new("RGB", (W, H), bg)
+    d = ImageDraw.Draw(img)
+    pad = border_w * s
+    d.rounded_rectangle(
+        (pad // 2, pad // 2, W - pad // 2 - 1, H - pad // 2 - 1),
+        radius=radius * s,
+        fill=fill,
+        outline=outline or fill,
+        width=pad if outline else 0,
+    )
+    if check:
+        # Mint-green circular checkmark badge in the bottom-right corner (like Muelle)
+        cr = 9 * s
+        cx = W - 18 * s
+        cy = H - 18 * s
+        d.ellipse((cx - cr, cy - cr, cx + cr, cy + cr), fill=BLUE)
+        d.line(
+            [(cx - 4 * s, cy), (cx - 1 * s, cy + 3 * s), (cx + 4 * s, cy - 3 * s)],
+            fill="#FFFFFF",
+            width=max(2, 2 * s),
+            joint="curve",
+        )
+    return img.resize((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
 
 
 def _apply_rounded_corners(win: tk.Misc) -> None:
@@ -267,26 +305,25 @@ class MySkydiveApp:
         nav_wrap = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=10)
         nav_wrap.pack(fill="x", pady=(4, 0))
 
+        # Pre-render rounded active sidebar pill image
+        self._nav_pill_active = ImageTk.PhotoImage(
+            _round_rect_img(195, 34, 8, BLUE, None, 0, SIDEBAR_BG), master=self.root
+        )
+        self._nav_pill_idle = ImageTk.PhotoImage(
+            _round_rect_img(195, 34, 8, SIDEBAR_BG, None, 0, SIDEBAR_BG), master=self.root
+        )
+        self._nav_canvases: dict[str, tuple[tk.Canvas, int, int]] = {}
+
         for key, label, badge_color, glyph in NAV_ITEMS:
-            row = tk.Frame(nav_wrap, bg=SIDEBAR_BG, padx=8, pady=6, cursor="hand2")
-            row.pack(fill="x", pady=2)
-
-            badge = tk.Label(
-                row, text=glyph, bg=badge_color, fg="#FFFFFF",
-                font=("Segoe UI", 8, "bold"), width=2, pady=2, cursor="hand2"
-            )
-            badge.pack(side="left", padx=(0, 9))
-
-            lbl = tk.Label(
-                row, text=label, bg=SIDEBAR_BG, fg=FG,
-                font=("Segoe UI", 10), anchor="w", cursor="hand2"
-            )
-            lbl.pack(side="left", fill="x", expand=True)
-
-            self._nav_buttons[key] = row
-            self._nav_labels[key] = [lbl]
-            for w in (row, badge, lbl):
-                w.bind("<Button-1>", lambda _e, k=key: self.show_tab(k))
+            cv = tk.Canvas(nav_wrap, width=195, height=34, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
+            cv.pack(fill="x", pady=2)
+            bg_id = cv.create_image(0, 0, anchor="nw", image=self._nav_pill_idle)
+            # Rounded icon badge on the left
+            cv.create_oval(7, 6, 29, 28, fill=badge_color, outline="")
+            cv.create_text(18, 17, text=glyph, fill="#FFFFFF", font=("Segoe UI", 9, "bold"))
+            tid = cv.create_text(38, 17, text=label, fill=FG, font=("Segoe UI", 10), anchor="w")
+            cv.bind("<Button-1>", lambda _e, k=key: self.show_tab(k))
+            self._nav_canvases[key] = (cv, bg_id, tid)
 
         # Bottom sidebar footer card (like Muelle credit card)
         spacer = tk.Frame(self.sidebar, bg=SIDEBAR_BG)
@@ -348,12 +385,10 @@ class MySkydiveApp:
         ).pack(side="right")
 
     def _refresh_nav_styles(self) -> None:
-        for key, row in self._nav_buttons.items():
+        for key, (cv, bg_id, tid) in self._nav_canvases.items():
             active = key == self._current_tab
-            bg = BLUE if active else SIDEBAR_BG
-            row.configure(bg=bg)
-            for lbl in self._nav_labels[key]:
-                lbl.configure(bg=bg, fg="#FFFFFF" if active else FG)
+            cv.itemconfigure(bg_id, image=self._nav_pill_active if active else self._nav_pill_idle)
+            cv.itemconfigure(tid, fill="#FFFFFF" if active else FG, font=("Segoe UI", 10, "bold") if active else ("Segoe UI", 10))
 
     def _sync_instructions_from_widget(self) -> None:
         if self._instr_widget is not None and self._instr_widget.winfo_exists():
@@ -400,50 +435,39 @@ class MySkydiveApp:
         return box
 
     def _option_cards(self, group_name: str, var: tk.StringVar, options: list[tuple[str, str, str, str]]) -> None:
-        """Visual selectable cards with mint-green border & checkmark (like Muelle)."""
+        """Smooth anti-aliased rounded selectable cards with circular mint checkmark (like Muelle)."""
         row = tk.Frame(self.content, bg=CONTENT_BG)
         row.pack(fill="x", pady=(4, 8))
-        entries: list[tuple[str, tk.Frame, tk.Label]] = []
+        n = max(1, len(options))
+        card_w = 296 if n == 2 else 194
+        card_h = 128
+        entries: list[tuple[str, tk.Canvas, list[int], ImageTk.PhotoImage, ImageTk.PhotoImage]] = []
         self._card_groups[group_name] = entries
 
         def select(val: str):
             var.set(val)
-            for v, frame, chk in entries:
+            for v, cv, bg_item, img_on, img_off in entries:
                 sel = v == val
-                frame.configure(
-                    bg=CARD_SELECTED_BG if sel else CARD_BG,
-                    highlightbackground=BLUE if sel else DIVIDER,
-                    highlightthickness=2 if sel else 1,
-                )
-                chk.configure(fg=BLUE if sel else CARD_BG, bg=CARD_SELECTED_BG if sel else CARD_BG)
-                for sub in frame.winfo_children():
-                    if isinstance(sub, tk.Label) and sub is not chk:
-                        sub.configure(bg=CARD_SELECTED_BG if sel else CARD_BG)
+                cv.itemconfigure(bg_item[0], image=img_on if sel else img_off)
 
         for value, icon, title, desc in options:
             sel = var.get() == value
-            card = tk.Frame(
-                row,
-                bg=CARD_SELECTED_BG if sel else CARD_BG,
-                highlightbackground=BLUE if sel else DIVIDER,
-                highlightthickness=2 if sel else 1,
-                padx=12, pady=10, cursor="hand2",
+            img_on = ImageTk.PhotoImage(
+                _round_rect_img(card_w, card_h, 14, CARD_SELECTED_BG, BLUE, 2, CONTENT_BG, check=True),
+                master=self.root,
             )
-            card.pack(side="left", fill="both", expand=True, padx=4)
-
-            chk = tk.Label(card, text="✔", fg=BLUE if sel else CARD_BG, bg=card.cget("bg"), font=("Segoe UI", 9, "bold"))
-            chk.place(relx=1.0, rely=0.0, anchor="ne", x=4, y=-4)
-
-            ic = tk.Label(card, text=icon, fg=FG, bg=card.cget("bg"), font=("Segoe UI", 18))
-            ic.pack(pady=(0, 2))
-            tl = tk.Label(card, text=title, fg=FG, bg=card.cget("bg"), font=("Segoe UI", 10, "bold"))
-            tl.pack()
-            ds = tk.Label(card, text=desc, fg=FG_MUTED, bg=card.cget("bg"), font=("Segoe UI", 8), wraplength=150, justify="center")
-            ds.pack(pady=(1, 0))
-
-            entries.append((value, card, chk))
-            for w in (card, ic, tl, ds, chk):
-                w.bind("<Button-1>", lambda _e, v=value: select(v))
+            img_off = ImageTk.PhotoImage(
+                _round_rect_img(card_w, card_h, 14, CARD_BG, DIVIDER, 1, CONTENT_BG, check=False),
+                master=self.root,
+            )
+            cv = tk.Canvas(row, width=card_w, height=card_h, bg=CONTENT_BG, highlightthickness=0, cursor="hand2")
+            cv.pack(side="left", padx=5)
+            bg_id = cv.create_image(0, 0, anchor="nw", image=img_on if sel else img_off)
+            cv.create_text(card_w // 2, 34, text=icon, fill=FG, font=("Segoe UI", 20))
+            cv.create_text(card_w // 2, 68, text=title, fill=FG, font=("Segoe UI", 10, "bold"))
+            cv.create_text(card_w // 2, 96, text=desc, fill=FG_MUTED, font=("Segoe UI", 8), width=card_w - 42, justify="center")
+            cv.bind("<Button-1>", lambda _e, v=value: select(v))
+            entries.append((value, cv, [bg_id], img_on, img_off))
 
     def _dark_dropdown(self, parent: tk.Frame, var: tk.StringVar, values: tuple[str, ...], on_change=None) -> tk.OptionMenu:
         """Sleek dark dropdown menu (avoids bright white native Windows Combobox)."""
