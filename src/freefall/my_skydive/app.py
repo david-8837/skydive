@@ -26,29 +26,43 @@ from .settings import (
     set_external_api_key,
 )
 
-# Exact Muelle / macOS System Settings dark palette
-SIDEBAR_BG = "#252527"
-CONTENT_BG = "#1C1C1E"
-CARD_BG = "#2A2A2D"
-CARD_SELECTED_BG = "#1F2D3D"
-INPUT_BG = "#36363A"
-DIVIDER = "#3A3A3D"
-BLUE = "#0A84FF"
-BLUE_HOVER = "#0070E0"
+# Sleek dark palette unified with the user's mint-green logo
+SIDEBAR_BG = "#1C1D20"
+CONTENT_BG = "#141518"
+CARD_BG = "#1F2024"
+CARD_SELECTED_BG = "#142923"
+INPUT_BG = "#2A2C32"
+DIVIDER = "#2E3036"
+BLUE = "#10B981"       # primary mint/emerald accent matching logo
+BLUE_HOVER = "#059669"
 FG = "#F5F5F7"
-FG_MUTED = "#98989D"
-GREEN = "#30D158"
-AMBER = "#FFD60A"
+FG_MUTED = "#98A2B3"
+GREEN = "#34D399"
+AMBER = "#FBBF24"
 
 NAV_ITEMS = (
-    ("general", "General", "#0A84FF", "⚡"),
-    ("model", "Model & Speed", "#BF5AF2", "🧠"),
-    ("island", "Island", "#FF375F", "☁"),
-    ("shortcuts", "Shortcuts", "#FF9F0A", "⌨"),
-    ("privacy", "Privacy & Keys", "#30D158", "🔒"),
-    ("instructions", "Instructions", "#64D2FF", "✎"),
-    ("about", "About", "#8E8E93", "ⓘ"),
+    ("general", "General", "#10B981", "⚡"),
+    ("model", "Model & Speed", "#8B5CF6", "🧠"),
+    ("island", "Island", "#06B6D4", "☁"),
+    ("shortcuts", "Shortcuts", "#F59E0B", "⌨"),
+    ("privacy", "Privacy & Keys", "#22C55E", "🔒"),
+    ("instructions", "Instructions", "#38BDF8", "✎"),
+    ("about", "About", "#64748B", "ⓘ"),
 )
+
+
+def _apply_dark_titlebar(win: tk.Misc) -> None:
+    """Ask Windows 10/11 DWM to draw a sleek dark title bar instead of bright white."""
+    if sys.platform != "win32":
+        return
+    try:
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        val = ctypes.c_int(1)
+        # Attribute 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win11 & modern Win10)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
+    except Exception:
+        pass
 
 
 def _enable_dpi_awareness() -> None:
@@ -81,6 +95,7 @@ class MySkydiveApp:
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
         self.root.minsize(820, 580)
+        _apply_dark_titlebar(self.root)
 
         # Apply custom mint-green cloud-cursor logo as window/taskbar icon
         self._app_icon = None
@@ -386,7 +401,7 @@ class MySkydiveApp:
         )
 
     def _render_island(self) -> None:
-        self._section_title("Dynamic Island", "Customize the floating top-center pill and Teach mode marks.")
+        self._section_title("Dynamic Island", "Customize the floating top-center capsule and Teach mode marks.")
 
         box = self._group_box("Overlay appearance")
         cfr = tk.Frame(box, bg=CARD_BG, pady=6)
@@ -394,20 +409,36 @@ class MySkydiveApp:
         tk.Label(cfr, text="Teach note text color", fg=FG, bg=CARD_BG, width=22, anchor="w", font=("Segoe UI", 10)).pack(side="left")
         tk.Button(
             cfr, text="Pick Color…", command=self._pick_color,
-            bg=INPUT_BG, fg=FG, relief="flat", padx=12, pady=4, cursor="hand2"
+            bg=INPUT_BG, fg=FG, activebackground=DIVIDER, activeforeground=FG,
+            relief="flat", padx=12, pady=4, cursor="hand2"
         ).pack(side="right")
-        tk.Entry(cfr, textvariable=self.color_var, bg=INPUT_BG, fg=FG, width=10, relief="flat", font=("Segoe UI", 10)).pack(side="right", padx=8)
+        tk.Entry(cfr, textvariable=self.color_var, bg=INPUT_BG, fg=FG, width=10, relief="flat", font=("Segoe UI", 10)).pack(side="right", padx=8, ipady=2)
+        self._color_swatch = tk.Frame(cfr, bg=self.color_var.get(), width=22, height=22, highlightbackground=DIVIDER, highlightthickness=1)
+        self._color_swatch.pack(side="right", padx=(0, 4))
 
-        pbox = self._group_box("Preview")
-        tk.Label(
-            pbox,
-            text="The Dynamic Island floats at the top center with a glowing blue cloud-cursor badge, Listening status, Pause/Play, Stop, and a live black reply bubble.",
-            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
-        ).pack(fill="x", pady=(0, 8))
+        pbox = self._group_box("Live preview")
+        if self._sidebar_logo is not None:
+            logo_row = tk.Frame(pbox, bg=CARD_BG)
+            logo_row.pack(fill="x", pady=(0, 6))
+            tk.Label(logo_row, image=self._sidebar_logo, bg=CARD_BG).pack(side="left", padx=(0, 10))
+            tk.Label(
+                logo_row,
+                text="Frosted mint capsule with your glowing mint-green cloud-cursor logo, circular Stop button, and animated rounded reply pill.",
+                fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=480
+            ).pack(side="left", fill="x", expand=True)
+        else:
+            tk.Label(
+                pbox,
+                text="Frosted mint capsule with your glowing mint-green cloud-cursor logo, circular Stop button, and animated rounded reply pill.",
+                fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+            ).pack(fill="x", pady=(0, 8))
+
         tk.Button(
-            pbox, text="Preview Reply Bubble", command=lambda: (self.island.show(), self.island.set_status("Listening"), self.island.show_reply("Yes, I can hear you", auto_hide_ms=4000)),
-            bg=BLUE, fg="#FFFFFF", relief="flat", padx=14, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2"
-        ).pack(anchor="w")
+            pbox, text="Preview Dynamic Island",
+            command=lambda: (self.island.show(), self.island.set_status("Listening"), self.island.show_reply("Yes, I can hear you!", auto_hide_ms=4000)),
+            bg=BLUE, fg="#FFFFFF", activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
+            relief="flat", padx=16, pady=7, font=("Segoe UI", 9, "bold"), cursor="hand2"
+        ).pack(anchor="w", pady=(6, 0))
 
     def _render_shortcuts(self) -> None:
         self._section_title("Shortcuts", "Global keyboard controls that work from any Windows app.")
@@ -486,6 +517,8 @@ class MySkydiveApp:
         chosen = colorchooser.askcolor(color=self.color_var.get(), parent=self.root)
         if chosen and chosen[1]:
             self.color_var.set(chosen[1])
+            if hasattr(self, "_color_swatch") and self._color_swatch.winfo_exists():
+                self._color_swatch.configure(bg=chosen[1])
 
     def _start_hotkeys(self) -> None:
         if hasattr(self, "hotkeys") and self.hotkeys:
