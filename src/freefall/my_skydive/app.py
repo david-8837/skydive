@@ -593,13 +593,13 @@ class MySkydiveApp:
         return cv
 
     def _dark_dropdown(self, parent: tk.Frame, var: tk.StringVar, values: tuple[str, ...], on_change=None) -> tk.Canvas:
-        """Sleek rounded pill dropdown with clean white chevron (no sharp Windows arrow box)."""
+        """Sleek rounded pill dropdown with custom rounded macOS-style floating popover menu."""
         h = 34
         cv = tk.Canvas(parent, height=h, bg=CARD_BG, highlightthickness=0, cursor="hand2", width=220)
         bg_id = cv.create_image(0, 0, anchor="nw")
         lbl_id = cv.create_text(14, h // 2, text=var.get(), fill=FG, font=("Segoe UI", 10), anchor="w")
         chev_id = cv.create_line(0, 0, 0, 0, 0, 0, fill=FG_MUTED, width=2, capstyle="round", joinstyle="round")
-        holder: list = [None]
+        holder: list = [None, None]  # [pill_photo, active_popup]
 
         def _draw(_e=None):
             w = max(100, cv.winfo_width())
@@ -608,19 +608,76 @@ class MySkydiveApp:
             cv.itemconfigure(bg_id, image=photo)
             cv.coords(chev_id, w - 22, h // 2 - 3, w - 17, h // 2 + 2, w - 12, h // 2 - 3)
 
-        menu = tk.Menu(cv, tearoff=0, bg=CARD_BG, fg=FG, activebackground=BLUE, activeforeground="#FFFFFF", borderwidth=0, font=("Segoe UI", 10))
+        def _close_popup():
+            pop = holder[1]
+            if pop is not None:
+                try:
+                    pop.destroy()
+                except Exception:
+                    pass
+                holder[1] = None
+
         def _pick(val: str):
             var.set(val)
             cv.itemconfigure(lbl_id, text=val)
+            _close_popup()
             if on_change:
                 on_change(val)
-        for v in values:
-            menu.add_command(label=f"  {v}  ", command=lambda val=v: _pick(val))
 
         def _open(_e=None):
+            if holder[1] is not None:
+                _close_popup()
+                return
+            w = max(180, cv.winfo_width())
+            row_h = 30
+            pad_y = 6
+            pop_h = len(values) * row_h + pad_y * 2
             x = cv.winfo_rootx()
-            y = cv.winfo_rooty() + cv.winfo_height() + 2
-            menu.tk_popup(x, y)
+            y = cv.winfo_rooty() + cv.winfo_height() + 4
+
+            pop = tk.Toplevel(self.root)
+            pop.overrideredirect(True)
+            pop.attributes("-topmost", True)
+            pop.configure(bg=CARD_BG)
+            pop.geometry(f"{w}x{pop_h}+{x}+{y}")
+            _apply_rounded_corners(pop)
+            holder[1] = pop
+
+            pcv = tk.Canvas(pop, width=w, height=pop_h, bg=CARD_BG, highlightthickness=0)
+            pcv.pack(fill="both", expand=True)
+            bg_img = ImageTk.PhotoImage(_round_rect_img(w, pop_h, 10, "#242427", "#48484D", 1, "#242427"), master=pop)
+            hover_img = ImageTk.PhotoImage(_round_rect_img(w - 12, row_h - 4, 6, BLUE, None, 0, "#242427"), master=pop)
+            pcv._imgs = (bg_img, hover_img)
+            pcv.create_image(0, 0, anchor="nw", image=bg_img)
+
+            hover_pill = pcv.create_image(6, -100, anchor="nw", image=hover_img)
+            row_texts: list[tuple[int, int, str]] = []
+            for idx, v in enumerate(values):
+                cy = pad_y + idx * row_h + row_h // 2
+                chk = "✓" if v == var.get() else ""
+                cid = pcv.create_text(14, cy, text=chk, fill=BLUE, font=("Segoe UI", 9, "bold"), anchor="w")
+                tid = pcv.create_text(30, cy, text=v, fill=FG, font=("Segoe UI", 10), anchor="w")
+                row_texts.append((cid, tid, v))
+
+            def _on_move(ev):
+                idx = (ev.y - pad_y) // row_h
+                if 0 <= idx < len(values):
+                    ry = pad_y + idx * row_h + 2
+                    pcv.coords(hover_pill, 6, ry)
+                    for i, (cid, tid, _v) in enumerate(row_texts):
+                        pcv.itemconfigure(tid, fill="#FFFFFF" if i == idx else FG)
+                        pcv.itemconfigure(cid, fill="#FFFFFF" if i == idx else BLUE)
+
+            def _on_click(ev):
+                idx = (ev.y - pad_y) // row_h
+                if 0 <= idx < len(values):
+                    _pick(values[idx])
+
+            pcv.bind("<Motion>", _on_move)
+            pcv.bind("<Button-1>", _on_click)
+            pop.bind("<FocusOut>", lambda _ev: _close_popup())
+            pop.bind("<Escape>", lambda _ev: _close_popup())
+            pop.focus_force()
 
         cv.bind("<Configure>", _draw)
         cv.bind("<Button-1>", _open)
