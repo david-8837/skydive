@@ -92,9 +92,6 @@ while ($true) {
                 $found = Find-BestElement $fgEl $q $sw $sh
             } catch {}
         }
-        if (-not $found) {
-            $found = Find-BestElement ([System.Windows.Automation.AutomationElement]::RootElement) $q $sw $sh
-        }
         if ($found) {
             $nx = [math]::Max(0, [math]::Min(1000, ($found.cx / [math]::Max(1, $sw)) * 1000.0))
             $ny = [math]::Max(0, [math]::Min(1000, ($found.cy / [math]::Max(1, $sh)) * 1000.0))
