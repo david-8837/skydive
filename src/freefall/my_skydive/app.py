@@ -205,12 +205,12 @@ class MySkydiveApp:
 
         tk.Label(footer, textvariable=self.status_var, fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 9)).pack(side="left")
 
-        start_btn = tk.Button(
-            footer, text="▶  Start My Skydive", command=self.start_session,
+        self.start_btn = tk.Button(
+            footer, text="▶  Start My Skydive", command=self.toggle_session,
             bg=BLUE, fg="#FFFFFF", activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
             relief="flat", padx=20, pady=7, font=("Segoe UI", 10, "bold"), cursor="hand2"
         )
-        start_btn.pack(side="right", padx=(8, 0))
+        self.start_btn.pack(side="right", padx=(8, 0))
 
         tk.Button(
             footer, text="Save", command=self.save_from_form,
@@ -549,6 +549,22 @@ class MySkydiveApp:
             save_settings(self.settings)
         return ok
 
+    def _refresh_start_button(self) -> None:
+        if self._active:
+            self.start_btn.configure(
+                text="■  End My Skydive", bg="#FF453A", activebackground="#D70015"
+            )
+        else:
+            self.start_btn.configure(
+                text="▶  Start My Skydive", bg=BLUE, activebackground=BLUE_HOVER
+            )
+
+    def toggle_session(self) -> None:
+        if self._active:
+            self.stop_session()
+        else:
+            self.start_session()
+
     def start_session(self) -> None:
         self.save_from_form()
         if not self._ensure_consent():
@@ -559,6 +575,7 @@ class MySkydiveApp:
         self.island.set_status("Connecting")
         self.island.show()
         self._active = True
+        self._refresh_start_button()
 
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
@@ -615,6 +632,7 @@ class MySkydiveApp:
 
     def stop_session(self) -> None:
         self._active = False
+        self._refresh_start_button()
         if self._live:
             self._live.stop()
             self._live = None
