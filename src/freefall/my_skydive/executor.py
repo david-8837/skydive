@@ -174,11 +174,20 @@ def _win32_click(sx: int, sy: int, *, right: bool = False, double: bool = False)
 
 
 def _win32_scroll(sx: int, sy: int, dy: int) -> None:
+    """Smooth multi-notch Win32 mouse wheel scrolling at (sx, sy), then restore user cursor."""
     if sys.platform != "win32":
         return
     saved = _get_cursor_pos()
     _win32_move(sx, sy)
-    ctypes.windll.user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(dy), 0)
+    time.sleep(0.02)
+    user32 = ctypes.windll.user32
+    sign = 1 if dy >= 0 else -1
+    total = abs(int(dy))
+    notches = max(1, round(total / 120))
+    step_val = ctypes.c_ulong((sign * 120) & 0xFFFFFFFF)
+    for _ in range(notches):
+        user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, step_val, 0)
+        time.sleep(0.025)
     if saved is not None:
         time.sleep(0.015)
         _win32_move(saved[0], saved[1])

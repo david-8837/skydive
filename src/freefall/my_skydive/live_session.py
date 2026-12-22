@@ -160,13 +160,14 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
         ),
         ToolSpec(
             name="scroll_screen",
-            description="Scroll the screen up or down at (x, y) on the 0-1000 grid.",
+            description="Scroll the active window smoothly up or down. Use amount='little' for 'scroll a little/a bit', 'medium' for normal scroll, 'large' for 'scroll a lot/way down'.",
             parameters={
                 "type": "object",
                 "properties": {
-                    "x": {"type": "number"},
-                    "y": {"type": "number"},
+                    "x": {"type": "number", "description": "0-1000 X (default 500 center)"},
+                    "y": {"type": "number", "description": "0-1000 Y (default 500 center)"},
                     "direction": {"type": "string", "enum": ["up", "down"]},
+                    "amount": {"type": "string", "enum": ["little", "medium", "large"]},
                 },
                 "required": ["direction"],
             },
@@ -415,7 +416,9 @@ class RealTimeLiveSession:
             x = float(args.get("x", 500))
             y = float(args.get("y", 500))
             direction = str(args.get("direction", "down")).lower()
-            dy = 360 if direction == "up" else -360
+            amount = str(args.get("amount", "medium")).lower()
+            magnitude = {"little": 120, "medium": 480, "large": 960}.get(amount, 480)
+            dy = magnitude if direction == "up" else -magnitude
             ops.append(ActionOp(kind="scroll", x=x, y=y, amount=dy))
         else:
             return {"ok": False, "error": f"Unknown tool: {name}"}
