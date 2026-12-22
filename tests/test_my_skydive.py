@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import AsyncIterator, Sequence
 
+from freefall.my_skydive.executor import execute_actions, norm_to_screen, parse_action_commands
 from freefall.my_skydive.hotkeys import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, DoubleEscDetector, parse_shortcut
 from freefall.my_skydive.overlay import parse_teach_commands
 from freefall.my_skydive.runner import build_provider, build_system_prompt, requires_confirmation, run_request
@@ -150,3 +151,57 @@ def test_custom_instructions_and_gemini_fake_reply():
     # Verify Fastest sets lowest-latency thinking config on GeminiProvider
     gp = build_provider(s)
     assert gp.thinking == {"thinkingLevel": "minimal"}
+
+
+def test_norm_to_screen_clamps():
+    assert norm_to_screen(0, 0, 1920, 1080) == (0, 0)
+    assert norm_to_screen(1000, 1000, 1920, 1080) == (1919, 1079)
+    assert norm_to_screen(500, 500, 1920, 1080) == (960, 540)
+    assert norm_to_screen(-50, 1200, 1920, 1080) == (0, 1079)
+
+
+def test_parse_and_execute_actions_dry_run():
+    text = (
+        "click 500 500\n"
+        'type "hello"\n'
+        "press enter\n"
+        "scroll 500 500 -240\n"
+        "wait 100\n"
+        'say "Working..."\n'
+        'done "All set"\n'
+    )
+    ops = parse_action_commands(text)
+    assert [o.kind for o in ops] == ["click", "type", "press", "scroll", "wait", "say", "done"]
+
+    seen_cursor = []
+    seen_says = []
+    count, msg, saw_done = execute_actions(
+        ops,
+        screen_w=1920,
+        screen_h=1080,
+        action_delay_s=0.0,
+        is_stopped=lambda: False,
+        on_cursor=lambda x, y, k: seen_cursor.append((x, y, k)),
+        on_say=seen_says.append,
+        dry_run=True,
+    )
+    assert count == 4
+    assert saw_done is True
+    assert msg == "All set"
+    assert seen_cursor[0] == (960, 540, "click")
+    assert seen_says == ["Working...", "All set"]
+
+
+def test_dangerous_combo_respects_confirmation():
+    ops = parse_action_commands("press shift+delete")
+    count, msg, _ = execute_actions(
+        ops,
+        screen_w=1920,
+        screen_h=1080,
+        action_delay_s=0.0,
+        is_stopped=lambda: False,
+        confirm_fn=lambda _prompt: False,
+        dry_run=True,
+    )
+    assert count == 0
+    assert "Cancelled" in msg

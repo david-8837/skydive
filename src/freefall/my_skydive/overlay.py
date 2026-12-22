@@ -123,6 +123,40 @@ class TeachOverlay:
         self.canvas.delete("all")
         self.win.withdraw()
 
+    def show_cursor(self, x: float, y: float, label: str = "My Skydive") -> None:
+        """Draw My Skydive's own glowing agent cursor at screen pixels (x, y)."""
+        self.win.deiconify()
+        self.win.lift()
+        self.canvas.delete("agent_cursor")
+        # Soft outer ring
+        r = 16
+        self.canvas.create_oval(
+            x - r, y - r, x + r, y + r,
+            outline="#38BDF8", width=3, tags="agent_cursor",
+        )
+        # Arrow pointer triangle
+        self.canvas.create_polygon(
+            x, y, x, y + 22, x + 7, y + 16, x + 15, y + 16,
+            fill="#3B82F6", outline="#FFFFFF", width=2, tags="agent_cursor",
+        )
+        if label:
+            tid = self.canvas.create_text(
+                x + 20, y + 8, text=label, fill="#FFFFFF",
+                font=("Segoe UI", 9, "bold"), anchor="nw", tags="agent_cursor",
+            )
+            bbox = self.canvas.bbox(tid)
+            if bbox:
+                bg = self.canvas.create_rectangle(
+                    bbox[0] - 4, bbox[1] - 2, bbox[2] + 4, bbox[3] + 2,
+                    fill="#1D4ED8", outline="#93C5FD", width=1, tags="agent_cursor",
+                )
+                self.canvas.tag_lower(bg, tid)
+
+    def hide_cursor(self) -> None:
+        self.canvas.delete("agent_cursor")
+        if not self.ops:
+            self.win.withdraw()
+
     def apply(self, ops: Sequence[DrawOp], note_color: str | None = None) -> int:
         if note_color:
             self.set_note_color(note_color)

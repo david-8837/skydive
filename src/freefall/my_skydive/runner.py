@@ -14,6 +14,7 @@ from ..providers import get_provider
 from ..providers.base import Frame, Message, ProviderError
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini_live import GeminiLiveProvider
+from .executor import ActionOp, parse_action_commands
 from .overlay import DrawOp, parse_teach_commands
 from .settings import AppSettings, get_api_key
 
@@ -47,6 +48,7 @@ class RunResult:
     ok: bool
     reply: str
     draw_ops: list[DrawOp] = field(default_factory=list)
+    action_ops: list[ActionOp] = field(default_factory=list)
     timing: RunTiming = field(default_factory=RunTiming)
     error: str = ""
     blocked_by_stop: bool = False
@@ -96,8 +98,20 @@ def build_system_prompt(settings: AppSettings) -> str:
     else:
         base += (
             "\n\nMODE: DO IT FOR ME. "
-            "Describe the exact safe step(s) for the current screen in short plain words. "
-            "Always pause before sending messages, deleting files, buying, paying, or entering passwords."
+            "You control the Windows desktop using a 0-1000 normalized coordinate grid "
+            "(x=0 left, x=1000 right, y=0 top, y=1000 bottom). "
+            "Output ONLY the next safe command line(s), one per line:\n"
+            "  click X Y\n"
+            "  double X Y\n"
+            "  click X Y right\n"
+            '  type "text to type"\n'
+            "  press ctrl+l   (or enter, tab, win, ctrl+c, etc.)\n"
+            "  scroll X Y -300\n"
+            "  wait 400\n"
+            '  say "short status update"\n'
+            '  done "short summary when the task is finished"\n'
+            "Do 1-3 actions per turn, then wait to see the updated screen. "
+            "If the task is already finished, output only: done \"...\""
         )
     if settings.custom_instructions.strip():
         base += f"\n\nUSER CUSTOM INSTRUCTIONS (always follow):\n{settings.custom_instructions.strip()}"
@@ -195,6 +209,7 @@ async def _run_async(
     timing.model_ms = (time.perf_counter() - t_model) * 1000.0
     reply = "".join(chunks).strip()
     draw_ops = parse_teach_commands(reply) if settings.mode == "show_me" else []
+    action_ops = parse_action_commands(reply) if settings.mode == "do_it" else []
 
     # Respect action speed pacing setting between steps
     delay = settings.action_delay_s()
@@ -206,6 +221,7 @@ async def _run_async(
         ok=True,
         reply=reply,
         draw_ops=draw_ops,
+        action_ops=action_ops,
         timing=timing,
         mode_used=mode_used,
     )

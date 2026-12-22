@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import colorchooser, messagebox, ttk
 
 from . import APP_CREDIT, APP_NAME, APP_VERSION, LICENSE_TEXT
+from .executor import execute_actions
 from .hotkeys import GlobalHotkeyListener
 from .overlay import TeachOverlay
 from .runner import requires_confirmation, run_request
@@ -17,11 +18,13 @@ from .settings import (
     VALID_PROVIDERS,
     VALID_STREAM_MODES,
     AppSettings,
+    get_api_key,
     has_api_key,
     load_settings,
     save_settings,
     set_external_api_key,
 )
+from .voice import MicRecorder, transcribe_with_gemini
 
 BG = "#111827"
 BG_CARD = "#1F2937"
@@ -39,18 +42,24 @@ class MySkydiveApp:
         self._stop_event = threading.Event()
         self._input_mode = "text"  # "text" | "voice"
         self._busy = False
+        self._recorder = MicRecorder()
+        self._drag_origin = (0, 0)
 
         self.root = tk.Tk()
         self.root.title(APP_NAME)
+        self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.configure(bg=BG)
+        self.root.configure(bg="#334155")  # crisp 1px border around floating pill
         self.root.resizable(False, False)
 
-        # Position floating panel at top center of the screen
-        panel_w, panel_h = 720, 128
+        # Position floating pill at top center of the screen
+        panel_w, panel_h = 740, 118
         sw = self.root.winfo_screenwidth()
         x = max(0, (sw - panel_w) // 2)
-        self.root.geometry(f"{panel_w}x{panel_h}+{x}+14")
+        self.root.geometry(f"{panel_w}x{panel_h}+{x}+12")
+
+        self.body = tk.Frame(self.root, bg=BG)
+        self.body.pack(fill="both", expand=True, padx=1, pady=1)
 
         self.overlay = TeachOverlay(self.root, note_color=self.settings.note_text_color)
         self._build_panel()
@@ -59,12 +68,25 @@ class MySkydiveApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
-    def _build_panel(self) -> None:
-        # Top row: Brand, status badge, mode toggle, utility buttons
-        top = tk.Frame(self.root, bg=BG, padx=12, pady=6)
-        top.pack(fill="x")
+    def _start_drag(self, event) -> None:
+        self._drag_origin = (event.x, event.y)
 
-        tk.Label(top, text=APP_NAME, fg=FG, bg=BG, font=("Segoe UI", 11, "bold")).pack(side="left")
+    def _on_drag(self, event) -> None:
+        x = self.root.winfo_x() + (event.x - self._drag_origin[0])
+        y = self.root.winfo_y() + (event.y - self._drag_origin[1])
+        self.root.geometry(f"+{x}+{y}")
+
+    def _build_panel(self) -> None:
+        # Top row: Drag handle, Brand, status badge, mode toggle, utility buttons
+        top = tk.Frame(self.body, bg=BG, padx=12, pady=6)
+        top.pack(fill="x")
+        top.bind("<Button-1>", self._start_drag)
+        top.bind("<B1-Motion>", self._on_drag)
+
+        brand = tk.Label(top, text=f"●  {APP_NAME}", fg=ACCENT, bg=BG, font=("Segoe UI", 10, "bold"), cursor="fleur")
+        brand.pack(side="left")
+        brand.bind("<Button-1>", self._start_drag)
+        brand.bind("<B1-Motion>", self._on_drag)
 
         self.status_var = tk.StringVar(value="Ready")
         self.status_lbl = tk.Label(
@@ -80,6 +102,10 @@ class MySkydiveApp:
         self.mode_btn.pack(side="left", padx=4)
 
         tk.Button(
+            top, text="×", command=self.close,
+            bg=BG, fg=FG_MUTED, relief="flat", padx=6, pady=0, font=("Segoe UI", 12, "bold")
+        ).pack(side="right", padx=(4, 0))
+        tk.Button(
             top, text="About", command=self.open_about,
             bg=BG_CARD, fg=FG_MUTED, relief="flat", padx=7, pady=2, font=("Segoe UI", 8)
         ).pack(side="right", padx=2)
@@ -93,7 +119,7 @@ class MySkydiveApp:
         ).pack(side="right", padx=4)
 
         # Middle row: Text box, Mic / Voice-Text toggle, Mute, Send, Stop
-        mid = tk.Frame(self.root, bg=BG, padx=12, pady=2)
+        mid = tk.Frame(self.body, bg=BG, padx=12, pady=2)
         mid.pack(fill="x")
 
         self.entry = tk.Entry(
@@ -138,7 +164,7 @@ class MySkydiveApp:
             value=f"{self.settings.global_shortcut}: open | {self.settings.voice_text_shortcut}: voice/text | Esc×2: stop"
         )
         tk.Label(
-            self.root, textvariable=self.reply_var, fg=FG_MUTED, bg=BG,
+            self.body, textvariable=self.reply_var, fg=FG_MUTED, bg=BG,
             font=("Segoe UI", 8), anchor="w", padx=12
         ).pack(fill="x", pady=(2, 4))
 
@@ -206,10 +232,53 @@ class MySkydiveApp:
         if self.settings.muted:
             self.set_status("Mic is muted", WARN)
             return
-        self._input_mode = "voice"
-        self.vt_btn.configure(text=self._vt_label())
-        self.set_status("Voice mode (type or live)", ACCENT)
-        self.reply_var.set("Voice capture uses Gemini Live when enabled in Settings > Capture mode.")
+        if not self._recorder.recording:
+            if not self._ensure_consent():
+                self.set_status("Consent declined", WARN)
+                return
+            try:
+                self._recorder.start()
+                self._input_mode = "voice"
+                self.vt_btn.configure(text=self._vt_label())
+                self.mic_btn.configure(text="Stop Mic", bg=DANGER, fg=FG)
+                self.set_status("Listening…", DANGER)
+                self.reply_var.set("Speak your request, then click Stop Mic.")
+            except Exception as exc:
+                self.set_status("Mic error", DANGER)
+                self.reply_var.set(f"Could not open microphone: {exc}")
+            return
+
+        # Stop recording & transcribe with Gemini
+        self.mic_btn.configure(text="Mic", bg=BG_CARD, fg=FG)
+        wav = self._recorder.stop_wav()
+        if not wav:
+            self.set_status("No audio", WARN)
+            return
+        key = get_api_key("gemini")
+        if not key:
+            self.set_status("No Gemini key", DANGER)
+            self.reply_var.set("Save a Gemini API key in Settings for voice input.")
+            return
+        self.set_status("Transcribing…", ACCENT)
+        self.reply_var.set("Converting speech to text…")
+
+        def transcribe_worker():
+            try:
+                text = transcribe_with_gemini(wav, key)
+            except Exception as exc:
+                self.root.after(0, lambda: (self.set_status("Voice error", DANGER), self.reply_var.set(str(exc)[:140])))
+                return
+            def finish():
+                if not text:
+                    self.set_status("Heard nothing", WARN)
+                    self.reply_var.set("Try speaking a bit closer to the mic.")
+                    return
+                self.entry.delete(0, "end")
+                self.entry.insert(0, text)
+                self.on_send()
+            self.root.after(0, finish)
+
+        threading.Thread(target=transcribe_worker, daemon=True).start()
 
     def clear_marks(self) -> None:
         self.overlay.clear()
@@ -217,6 +286,10 @@ class MySkydiveApp:
 
     def emergency_stop(self) -> None:
         self._stop_event.set()
+        if self._recorder.recording:
+            self._recorder.stop_wav()
+            self.mic_btn.configure(text="Mic", bg=BG_CARD, fg=FG)
+        self.overlay.hide_cursor()
         self.overlay.clear()
         self._busy = False
         self.set_status("Stopped (Esc×2)", DANGER)
@@ -276,20 +349,79 @@ class MySkydiveApp:
         self.set_status("Thinking…", ACCENT)
         self.reply_var.set(f"Asking {self.settings.provider}:{self.settings.model}…")
 
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+
+        def ask_confirm(prompt_text: str) -> bool:
+            done_ev = threading.Event()
+            answer = [False]
+            def show():
+                answer[0] = messagebox.askyesno(
+                    f"{APP_NAME} — Confirm Action",
+                    prompt_text,
+                    default="no",
+                    parent=self.root,
+                )
+                done_ev.set()
+            self.root.after(0, show)
+            done_ev.wait()
+            return answer[0]
+
         def worker():
-            res = run_request(
-                text,
-                self.settings,
-                is_stopped=self._stop_event.is_set,
-                capture_frame=(self.settings.provider != "fake"),
-            )
-            self.root.after(0, lambda: self._on_result(res))
+            # Show me how: single draw turn, NEVER executes clicks or keys!
+            if self.settings.mode == "show_me":
+                res = run_request(
+                    text,
+                    self.settings,
+                    is_stopped=self._stop_event.is_set,
+                    capture_frame=(self.settings.provider != "fake"),
+                )
+                self.root.after(0, lambda: self._on_result(res))
+                return
+
+            # Do it for me: real multi-step See -> Think -> Act loop (max 6 steps)
+            history = f"User goal: {text}"
+            max_steps = 6
+            last_res = None
+            for step in range(1, max_steps + 1):
+                if self._stop_event.is_set():
+                    break
+                self.root.after(0, lambda s=step: self.set_status(f"Step {s}/{max_steps}…", ACCENT))
+                res = run_request(
+                    history,
+                    self.settings,
+                    is_stopped=self._stop_event.is_set,
+                    capture_frame=(self.settings.provider != "fake"),
+                )
+                last_res = res
+                if not res.ok or res.blocked_by_stop:
+                    break
+                if not res.action_ops:
+                    break
+                self.root.after(0, lambda s=step: self.set_status(f"Acting ({s})…", WARN))
+                executed, msg, saw_done = execute_actions(
+                    res.action_ops,
+                    screen_w=sw,
+                    screen_h=sh,
+                    action_delay_s=self.settings.action_delay_s(),
+                    is_stopped=self._stop_event.is_set,
+                    on_cursor=lambda cx, cy, kind: self.root.after(
+                        0, lambda: self.overlay.show_cursor(cx, cy, f"{kind}")
+                    ),
+                    on_say=lambda m: self.root.after(0, lambda: self.reply_var.set(m[:140])),
+                    confirm_fn=ask_confirm,
+                )
+                if saw_done or self._stop_event.is_set():
+                    break
+                history += f"\nPrevious step ran {executed} action(s). Look at the new screen and continue or output done \"...\"."
+            self.root.after(0, lambda: self.overlay.hide_cursor())
+            self.root.after(0, lambda: self._on_result(last_res))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_result(self, res) -> None:
         self._busy = False
-        if res.blocked_by_stop:
+        if res is None or res.blocked_by_stop:
             self.set_status("Stopped", DANGER)
             return
         if not res.ok:
@@ -304,7 +436,8 @@ class MySkydiveApp:
             self.set_status(f"Done ({res.timing.total_ms:.0f} ms)", SUCCESS)
 
         single = " ".join(res.reply.splitlines()).strip()
-        self.reply_var.set(single[:140] if single else "Done.")
+        if single:
+            self.reply_var.set(single[:140])
 
     def open_settings(self) -> None:
         win = tk.Toplevel(self.root)
