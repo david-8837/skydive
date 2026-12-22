@@ -5,7 +5,10 @@ from __future__ import annotations
 import ctypes
 import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import colorchooser, messagebox, ttk
+
+from PIL import Image, ImageTk
 
 from . import APP_CREDIT, APP_NAME, APP_VERSION, LICENSE_TEXT
 from .hotkeys import GlobalHotkeyListener
@@ -79,6 +82,19 @@ class MySkydiveApp:
         self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
         self.root.minsize(820, 580)
 
+        # Apply custom mint-green cloud-cursor logo as window/taskbar icon
+        self._app_icon = None
+        self._sidebar_logo = None
+        logo_png = Path(__file__).parent / "assets" / "logo.png"
+        if logo_png.exists():
+            try:
+                im = Image.open(logo_png).convert("RGBA")
+                self._app_icon = ImageTk.PhotoImage(im.resize((64, 64), Image.Resampling.LANCZOS), master=self.root)
+                self._sidebar_logo = ImageTk.PhotoImage(im.resize((24, 24), Image.Resampling.LANCZOS), master=self.root)
+                self.root.iconphoto(True, self._app_icon)
+            except Exception:
+                pass
+
         # Shared form state variables across all sidebar tabs
         self.prov_var = tk.StringVar(value=self.settings.provider)
         self.model_var = tk.StringVar(value=self.settings.model)
@@ -119,12 +135,15 @@ class MySkydiveApp:
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
 
-        # Sidebar subtle decorative header dots (macOS/Muelle feel)
-        dots = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=16, pady=14)
+        # Sidebar header with custom My Skydive logo
+        dots = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=14)
         dots.pack(fill="x")
-        for c in ("#FF5F57", "#FEBC2E", "#28C840"):
-            tk.Label(dots, text="●", fg=c, bg=SIDEBAR_BG, font=("Segoe UI", 10)).pack(side="left", padx=2)
-        tk.Label(dots, text=APP_NAME, fg=FG, bg=SIDEBAR_BG, font=("Segoe UI", 10, "bold")).pack(side="left", padx=(10, 0))
+        if self._sidebar_logo is not None:
+            tk.Label(dots, image=self._sidebar_logo, bg=SIDEBAR_BG).pack(side="left", padx=(0, 8))
+        else:
+            for c in ("#FF5F57", "#FEBC2E", "#28C840"):
+                tk.Label(dots, text="●", fg=c, bg=SIDEBAR_BG, font=("Segoe UI", 10)).pack(side="left", padx=2)
+        tk.Label(dots, text=APP_NAME, fg=FG, bg=SIDEBAR_BG, font=("Segoe UI", 11, "bold")).pack(side="left")
 
         # Sidebar nav items
         nav_wrap = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=10)

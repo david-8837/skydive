@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
+from pathlib import Path
 from typing import Callable
 
+from PIL import Image, ImageTk
+
 TRANS_KEY = "#020304"
+LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
 
 # Light frosted pill palette matching the real Skydive aesthetic
 PILL_BG = "#E2E8F0"
@@ -69,7 +73,18 @@ class DynamicIsland:
         self.canvas = tk.Canvas(self.win, width=self._w, height=self._h, bg=TRANS_KEY, highlightthickness=0)
         self.canvas.pack()
 
-        # Draw glowing blue cloud-arrow badge (centered at top)
+        # Pre-render a few pulse sizes of the custom My Skydive logo for smooth animation
+        self._logo_frames: list[ImageTk.PhotoImage] = []
+        if LOGO_PATH.exists():
+            try:
+                base_im = Image.open(LOGO_PATH).convert("RGBA")
+                for sz in (64, 67, 70, 73):
+                    resized = base_im.resize((sz, sz), Image.Resampling.LANCZOS)
+                    self._logo_frames.append(ImageTk.PhotoImage(resized, master=self.win))
+            except Exception:
+                self._logo_frames = []
+
+        # Draw custom glowing mint-green cloud-arrow badge (centered at top)
         self.cx = self._w // 2
         self._draw_badge(0.0)
 
@@ -137,8 +152,12 @@ class DynamicIsland:
     def _draw_badge(self, pulse: float) -> None:
         self.canvas.delete("badge")
         cy = 44
+        if self._logo_frames:
+            idx = min(len(self._logo_frames) - 1, max(0, int(round(pulse * (len(self._logo_frames) - 1)))))
+            self.canvas.create_image(self.cx, cy, image=self._logo_frames[idx], tags="badge")
+            return
         r_outer = 26 + pulse * 4
-        # Soft petal/cloud silhouette matching the iconic Skydive look
+        # Fallback drawn silhouette if logo asset is missing
         for i in range(6):
             angle = i * (math.pi / 3.0)
             ox = self.cx + math.cos(angle) * 14
@@ -152,7 +171,6 @@ class DynamicIsland:
             self.cx + r_outer, cy + r_outer * 0.85,
             fill=BLUE_GLOW, outline="", tags="badge"
         )
-        # Center dark arrow cursor icon
         self.canvas.create_polygon(
             self.cx - 8, cy - 10,
             self.cx + 12, cy - 1,
