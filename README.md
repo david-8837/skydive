@@ -9,6 +9,7 @@ A personal, real-time voice and screen desktop agent for **Windows 10/11**, powe
 - **Real-time voice & screen (`gemini-4-live`)** — Continuous microphone streaming, live screen vision, non-blocking speaker playback, and instant barge-in interruption.
 - **Real desktop control & independent green AI cursor** — Opens apps, Desktop shortcuts, and websites directly; clicks, types, presses shortcuts, and scrolls smoothly (`little` / `medium` / `large`) while restoring your real mouse cursor right back.
 - **Fast persistent Windows UI Automation** — Background UIA worker locks onto named buttons and inputs without per-click cold starts (never reads password fields).
+- **Window management & 1-step web search** — Direct native Win32 tools (`snap_left`, `snap_right`, `minimize`, `maximize`, `restore`, `close`), instant YouTube/Google search (`web_search`), and `save_screenshot` to `Pictures\MySkydive\`.
 - **Teach Mode (`Show me how`)** — Click-through transparent overlay that draws arrows, circles, boxes, and notes without clicking or typing.
 - **Profile & Persistent Memory** — Dedicated **Profile** and **Memory** tabs stored privately at `%USERPROFILE%\.my-skydive\`. Say *"Remember that..."* or *"Forget..."* during conversation.
 - **Built-in safety** — Privacy consent before capture/send, locked confirmations before send/delete/buy/pay/password actions, toggleable tab-close prompt (`Ctrl+W`, `Alt+F4`), and **Esc twice** emergency stop from any app.
@@ -54,4 +55,4 @@ Outputs: `dist\installer\MySkydive-Setup-0.1.0.exe`.
 
 **MySkydive** is released under the **MIT License** (see [LICENSE](LICENSE)).
 
-This project builds on open-source components from [Freefall](https://github.com/walidboulanouar/freefall) (MIT License, Copyright © Freefall contributors).
+This project builds on open-source components from [Freefall](https://github.com/walidboulanouar/freefall) (MIT License, Copyright © Freefall contributors) and incorporates window/search/ordered-frame patterns inspired by [Jiwa](https://github.com/AryaBandhu/jiwa) (MIT License, Copyright © Aryabandhu and Yashu Developer).

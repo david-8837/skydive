@@ -308,3 +308,32 @@ def test_persistent_memory_store_and_secret_block(tmp_path):
     removed = remove_memory(query="thongam", path=mp)
     assert removed == 1
     assert load_memories(mp) == []
+
+
+def test_window_search_and_jiwa_tools():
+    from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
+    from freefall.my_skydive.window_tools import build_search_url
+
+    assert build_search_url("youtube", "lofi beats") == "https://www.youtube.com/results?search_query=lofi+beats"
+    assert "&sp=EgIQAg%253D%253D" in (build_search_url("youtube", "mkbhd", channel=True) or "")
+    assert build_search_url("google", "weather imphal") == "https://www.google.com/search?q=weather+imphal"
+    assert build_search_url("unknown", "test") is None
+    assert build_search_url("google", "   ") is None
+
+    do_names = {t.name for t in build_live_tools("do_it")}
+    assert {"manage_window", "web_search", "save_screenshot"}.issubset(do_names)
+
+    show_names = {t.name for t in build_live_tools("show_me")}
+    assert "manage_window" not in show_names
+    assert "web_search" not in show_names
+
+    # Hard guard: show_me refuses manage_window
+    sess = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    res = sess._execute_tool_call("manage_window", {"action": "minimize", "target": "active"})
+    assert res["ok"] is False and "draw-only" in res["error"]

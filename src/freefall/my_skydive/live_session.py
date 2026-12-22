@@ -33,6 +33,7 @@ from .overlay import DrawOp
 from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
 from .uia_helper import find_element_center, stop_uia, warm_up_uia
+from .window_tools import build_search_url, perform_window_action, save_screenshot_png
 
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
@@ -64,6 +65,11 @@ _APP_ALIASES: dict[str, str] = {
     "vscode": "code",
     "vs code": "code",
     "spotify": "spotify",
+    "snipping tool": "ms-screenclip:",
+    "vlc": "vlc",
+    "outlook": "outlook",
+    "teams": "msteams:",
+    "android studio": "studio64",
     "youtube": "https://www.youtube.com",
     "youtube music": "https://music.youtube.com",
     "gmail": "https://mail.google.com",
@@ -213,6 +219,39 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                 },
                 "required": ["direction"],
             },
+        ),
+        ToolSpec(
+            name="manage_window",
+            description="Arrange, minimize, maximize, restore, or close a window directly (e.g. snap Chrome left, minimize Notepad, put windows side by side). Target is 'active' or an app name like 'chrome', 'notepad'.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["snap_left", "snap_right", "minimize", "maximize", "restore", "close"],
+                    },
+                    "target": {"type": "string", "description": "'active' or app name (e.g. 'chrome', 'notepad')"},
+                },
+                "required": ["action"],
+            },
+        ),
+        ToolSpec(
+            name="web_search",
+            description="Open YouTube or Google search results directly in 1 step (faster and more reliable than clicking search bars).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "site": {"type": "string", "enum": ["youtube", "google"]},
+                    "query": {"type": "string", "description": "What to search for"},
+                    "channel": {"type": "boolean", "description": "True when searching for a specific YouTube channel"},
+                },
+                "required": ["site", "query"],
+            },
+        ),
+        ToolSpec(
+            name="save_screenshot",
+            description="Save a PNG screenshot of the current screen to Pictures\\MySkydive.",
+            parameters={"type": "object", "properties": {}},
         ),
     ]
 
@@ -365,6 +404,39 @@ class RealTimeLiveSession:
                 self.on_draw([op])
             return {"ok": True, "result": f"Drew {kind} at ({x:.0f}, {y:.0f})."}
 
+        if name == "save_screenshot":
+            ok, path_or_err = save_screenshot_png()
+            return {"ok": ok, "result": f"Saved screenshot to {path_or_err}." if ok else path_or_err}
+
+        if name == "web_search":
+            site = str(args.get("site", "google"))
+            query = str(args.get("query", "")).strip()
+            channel = bool(args.get("channel", False))
+            url = build_search_url(site, query, channel=channel)
+            if not url:
+                return {"ok": False, "error": "Invalid search query or site."}
+            try:
+                import os
+                os.startfile(url)
+                time.sleep(1.0)
+                self._force_frame.set()
+                return {"ok": True, "result": f"Searched {site} for '{query}'."}
+            except Exception as exc:
+                return {"ok": False, "error": f"Could not open search: {exc}"}
+
+        if name == "manage_window":
+            action = str(args.get("action", "")).strip().lower()
+            target = str(args.get("target", "active")).strip() or "active"
+            if action == "close" and self.settings.confirm_close_shortcuts and self.confirm_fn:
+                label = target if target != "active" else "the active window"
+                if not self.confirm_fn(f"Close {label}?"):
+                    return {"ok": False, "error": "Cancelled by user."}
+            ok, msg = perform_window_action(action, target)
+            if ok:
+                time.sleep(0.25)
+                self._force_frame.set()
+            return {"ok": ok, "result": msg}
+
         if name == "open_app":
             raw_name = str(args.get("name", "")).strip()
             if not raw_name:
@@ -475,8 +547,11 @@ class RealTimeLiveSession:
                 "REPLY STYLE: Speak naturally and briefly (1 short sentence). "
                 "Say things like 'Opened YouTube for you.', 'Done.', 'Scrolled down.', 'Got it, I'll remember that.' "
                 "NEVER narrate mechanics or say 'I clicked', 'I double-clicked', 'I used the tool', 'the shortcut will open shortly', or mention coordinates. "
+                "Call the matching tool immediately without narration. For a single action, call the tool once. Never repeat a click or scroll while the UI is updating. "
                 "When the user asks to open any app or website (like YouTube, Chrome, Notepad, Canva, Figma, Steam), "
                 "ALWAYS prefer calling open_app(name) directly instead of hunting for a desktop icon. "
+                "When the user asks to search YouTube or Google, ALWAYS call web_search(site, query) directly in 1 step. "
+                "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
                 + mode_guidance
@@ -621,9 +696,24 @@ class RealTimeLiveSession:
                         except asyncio.TimeoutError:
                             continue
                         self.on_status("Thinking")
+                        parts: list[dict] = []
+                        try:
+                            # Attach fresh current screen directly with typed command so frame & prompt stay ordered
+                            frame, _ms = await asyncio.to_thread(capture_screen_jpeg, 1440, 78)
+                            parts.append(
+                                {
+                                    "inlineData": {
+                                        "mimeType": "image/jpeg",
+                                        "data": base64.b64encode(frame.jpeg).decode("ascii"),
+                                    }
+                                }
+                            )
+                        except Exception:
+                            pass
+                        parts.append({"text": txt})
                         msg = {
                             "clientContent": {
-                                "turns": [{"role": "user", "parts": [{"text": txt}]}],
+                                "turns": [{"role": "user", "parts": parts}],
                                 "turnComplete": True,
                             }
                         }
