@@ -485,12 +485,14 @@ class MySkydiveApp:
 
         def _relayout(_e=None):
             w = max(80, cv.winfo_width())
-            h = max(40, inner.winfo_reqheight() + 4)
+            inset_x = 12
+            inset_y = 8
+            h = max(40, inner.winfo_reqheight() + inset_y * 2)
             cv.configure(height=h)
-            cv.itemconfigure(win_id, width=w - 4)
-            cv.coords(win_id, 2, 2)
+            cv.itemconfigure(win_id, width=max(40, w - inset_x * 2))
+            cv.coords(win_id, inset_x, inset_y)
             photo = ImageTk.PhotoImage(
-                _round_rect_img(w, h, 12, CARD_BG, DIVIDER, 1, CONTENT_BG),
+                _round_rect_img(w, h, 14, CARD_BG, DIVIDER, 1, CONTENT_BG),
                 master=self.root,
             )
             holder[0] = photo
