@@ -64,7 +64,49 @@ _APP_ALIASES: dict[str, str] = {
     "vscode": "code",
     "vs code": "code",
     "spotify": "spotify",
+    "youtube": "https://www.youtube.com",
+    "youtube music": "https://music.youtube.com",
+    "gmail": "https://mail.google.com",
+    "github": "https://github.com",
+    "whatsapp": "https://web.whatsapp.com",
 }
+
+
+def _find_desktop_shortcut(name: str) -> str | None:
+    """Find a matching .lnk or .url shortcut on the user's or public Desktop (instant, 100% accurate)."""
+    import os
+    from pathlib import Path
+
+    q = (name or "").strip().lower()
+    if not q or len(q) < 2:
+        return None
+    dirs = [
+        Path.home() / "Desktop",
+        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
+    ]
+    best_path: str | None = None
+    best_score = 0
+    for d in dirs:
+        if not d.exists():
+            continue
+        try:
+            for item in d.iterdir():
+                if item.suffix.lower() not in (".lnk", ".url"):
+                    continue
+                stem = item.stem.lower()
+                score = 0
+                if stem == q:
+                    score = 100
+                elif stem.startswith(q):
+                    score = 80
+                elif q in stem:
+                    score = 60
+                if score > best_score:
+                    best_score = score
+                    best_path = str(item)
+        except OSError:
+            continue
+    return best_path
 
 
 def build_live_tools(mode: str) -> list[ToolSpec]:
@@ -376,13 +418,15 @@ class RealTimeLiveSession:
             if not raw_name:
                 return {"ok": False, "error": "Empty app name."}
             low = raw_name.lower()
-            target = _APP_ALIASES.get(low, raw_name)
+            # 1st: check real Desktop shortcuts (.lnk/.url) so "open YouTube" launches instantly & 100% reliably
+            shortcut = _find_desktop_shortcut(raw_name)
+            target = shortcut or _APP_ALIASES.get(low, raw_name)
             try:
                 import os
                 os.startfile(target)  # safe Win32 shell open
-                time.sleep(1.3)  # let the app finish opening/rendering
+                time.sleep(1.1)  # let the app/page finish rendering
                 self._force_frame.set()  # push a fresh sharp frame immediately
-                return {"ok": True, "result": f"Opened {raw_name}. Look at the updated screen frame before clicking anything inside it."}
+                return {"ok": True, "result": f"Opened {raw_name}."}
             except Exception as exc:
                 return {"ok": False, "error": f"Could not open '{raw_name}': {exc}"}
 
@@ -472,7 +516,11 @@ class RealTimeLiveSession:
             system_instruction=(
                 "You are My Skydive, a warm, fast, helpful real-time Windows voice desktop agent. "
                 "Always reply in English unless the user asks for another language. "
-                "Keep spoken replies short (1-2 sentences). "
+                "REPLY STYLE: Speak naturally and briefly (1 short sentence). "
+                "Say things like 'Opened YouTube for you.', 'Done.', 'Scrolled down.', 'Got it, I'll remember that.' "
+                "NEVER narrate mechanics or say 'I clicked', 'I double-clicked', 'I used the tool', 'the shortcut will open shortly', or mention coordinates. "
+                "When the user asks to open any app or website (like YouTube, Chrome, Notepad, Canva, Figma, Steam), "
+                "ALWAYS prefer calling open_app(name) directly instead of hunting for a desktop icon. "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
                 + mode_guidance

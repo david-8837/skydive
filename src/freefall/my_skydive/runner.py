@@ -69,7 +69,7 @@ def capture_screen_jpeg(max_width: int = 1280, quality: int = 75) -> tuple[Frame
         orig_w, orig_h = img.size
         if orig_w > max_width:
             scale = max_width / float(orig_w)
-            img = img.resize((max_width, max(1, int(orig_h * scale))), Image.Resampling.BILINEAR)
+            img = img.resize((max_width, max(1, int(orig_h * scale))), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=quality)
         data = buf.getvalue()
