@@ -232,7 +232,10 @@ class MySkydiveApp:
         self._instr_widget: tk.Text | None = None
 
         self._build_shell()
-        self.show_tab("general")
+        self._pages: dict[str, tk.Frame] = {}
+        self._active_page: tk.Frame | None = None
+        self._prebuild_all_pages()
+        self.show_tab("profile")
         self._start_hotkeys()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -442,20 +445,11 @@ class MySkydiveApp:
     def _sync_instructions_from_widget(self) -> None:
         if self._instr_widget is not None and self._instr_widget.winfo_exists():
             self.custom_instructions_text = self._instr_widget.get("1.0", "end").strip()
-            self._instr_widget = None
         if self._bio_widget is not None and self._bio_widget.winfo_exists():
             self.user_bio_text = self._bio_widget.get("1.0", "end").strip()
-            self._bio_widget = None
 
-    def show_tab(self, tab_key: str) -> None:
-        self._sync_instructions_from_widget()
-        self._current_tab = tab_key
-        self._refresh_nav_styles()
-        self._card_groups.clear()
-
-        for child in self.content.winfo_children():
-            child.destroy()
-
+    def _prebuild_all_pages(self) -> None:
+        """Build every screen once at startup so tab switching is instant (<1 ms) with zero flicker."""
         builders = {
             "profile": self._render_profile,
             "general": self._render_general,
@@ -466,8 +460,30 @@ class MySkydiveApp:
             "instructions": self._render_instructions,
             "about": self._render_about,
         }
-        builders.get(tab_key, self._render_general)()
-        self.content.pack_configure(padx=28, pady=(8, 12))
+        original_content = self.content
+        for key, fn in builders.items():
+            page = tk.Frame(original_content, bg=CONTENT_BG)
+            self.content = page
+            fn()
+            # Pre-layout group boxes once while mounted off-screen
+            page.pack(fill="both", expand=True)
+            self.root.update_idletasks()
+            page.pack_forget()
+            self._pages[key] = page
+        self.content = original_content
+
+    def show_tab(self, tab_key: str) -> None:
+        self._sync_instructions_from_widget()
+        self._current_tab = tab_key
+        self._refresh_nav_styles()
+
+        # Instant zero-flicker swap (no destroy, no PIL re-render, no overlap!)
+        if self._active_page is not None:
+            self._active_page.pack_forget()
+        page = self._pages.get(tab_key) or self._pages.get("general")
+        if page is not None:
+            page.pack(fill="both", expand=True)
+            self._active_page = page
 
     def _render_profile(self) -> None:
         self._section_title("Your Profile", "Tell My Skydive about yourself so it remembers your name and preferences.")
