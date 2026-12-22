@@ -198,16 +198,15 @@ class DynamicIsland:
         self._pill_img_active = ImageTk.PhotoImage(_render_capsule_png(self._pill_w, self._pill_h, paused=False), master=self.win)
         self._pill_img_paused = ImageTk.PhotoImage(_render_capsule_png(self._pill_w, self._pill_h, paused=True), master=self.win)
 
-        # Pre-render pulse sizes of the custom mint-green cloud-cursor logo
-        self._logo_frames: list[ImageTk.PhotoImage] = []
+        # Single crisp high-res mint-green cloud-cursor logo (no stepped big-small resizing!)
+        self._logo_img = None
         if LOGO_PATH.exists():
             try:
                 base_im = Image.open(LOGO_PATH).convert("RGBA")
-                for sz in (74, 77, 80, 83):
-                    resized = base_im.resize((sz, sz), Image.Resampling.LANCZOS)
-                    self._logo_frames.append(ImageTk.PhotoImage(resized, master=self.win))
+                resized = base_im.resize((78, 78), Image.Resampling.LANCZOS)
+                self._logo_img = ImageTk.PhotoImage(resized, master=self.win)
             except Exception:
-                self._logo_frames = []
+                self._logo_img = None
 
         # Draw capsule behind logo so the cloud-cursor logo softly overlaps the pill top edge
         self._pill_item = self.canvas.create_image(
@@ -220,7 +219,8 @@ class DynamicIsland:
             font=("Segoe UI", 11, "bold"),
             tags="pill_text",
         )
-        self._draw_badge(0.0)
+        self._badge_item = None
+        self._draw_badge()
 
         # Event bindings on canvas
         self.canvas.bind("<ButtonPress-1>", self._on_press)
@@ -251,15 +251,17 @@ class DynamicIsland:
 
         self.win.withdraw()
 
-    def _draw_badge(self, pulse: float) -> None:
-        self.canvas.delete("badge")
-        cy = 44  # sits nicely overlapping the top edge of the pill at y=84-22=62
-        if self._logo_frames:
-            idx = min(len(self._logo_frames) - 1, max(0, int(round(pulse * (len(self._logo_frames) - 1)))))
-            self.canvas.create_image(self.cx, cy, image=self._logo_frames[idx], tags="badge")
+    def _draw_badge(self) -> None:
+        cy = 44  # sits nicely overlapping the top edge of the pill
+        if self._badge_item is not None:
+            self.canvas.delete(self._badge_item)
+        if self._logo_img is not None:
+            self._badge_item = self.canvas.create_image(self.cx, cy, image=self._logo_img, tags="badge")
             return
-        r = 28 + pulse * 3
-        self.canvas.create_oval(self.cx - r, cy - r, self.cx + r, cy + r, fill="#34D399", outline="", tags="badge")
+        r = 28
+        self._badge_item = self.canvas.create_oval(
+            self.cx - r, cy - r, self.cx + r, cy + r, fill="#34D399", outline="", tags="badge"
+        )
 
     def _on_press(self, event) -> None:
         self._drag_origin = (event.x, event.y)
@@ -291,14 +293,16 @@ class DynamicIsland:
         if not self.win.winfo_exists() or self.win.state() == "withdrawn":
             self._anim_job = None
             return
-        if self._paused or self._status == "Paused":
-            self._draw_badge(0.0)
-        else:
-            self._pulse_phase += 0.22
-            speed = 2.0 if self._status in ("Speaking", "Thinking") or self._status.startswith("Doing:") else 1.0
-            pulse = (math.sin(self._pulse_phase * speed) + 1.0) * 0.5
-            self._draw_badge(pulse)
-        self._anim_job = self.win.after(60, self._animate)
+        if self._badge_item is not None:
+            if self._paused or self._status == "Paused":
+                self.canvas.coords(self._badge_item, self.cx, 44)
+            else:
+                # Silky 60fps gentle vertical float (+/- 2.2 px) — zero resizing, zero lag!
+                self._pulse_phase += 0.08
+                speed = 1.6 if self._status in ("Speaking", "Thinking") or self._status == "Working" else 1.0
+                offset_y = math.sin(self._pulse_phase * speed) * 2.2
+                self.canvas.coords(self._badge_item, self.cx, 44 + offset_y)
+        self._anim_job = self.win.after(16, self._animate)
 
     def show(self) -> None:
         self.win.deiconify()
