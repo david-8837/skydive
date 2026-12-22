@@ -13,6 +13,7 @@ from ..config import Config
 from ..providers import get_provider
 from ..providers.base import Frame, Message, ProviderError
 from ..providers.gemini import GeminiProvider
+from ..providers.gemini_live import GeminiLiveProvider
 from .overlay import DrawOp, parse_teach_commands
 from .settings import AppSettings, get_api_key
 
@@ -70,7 +71,7 @@ def capture_screen_jpeg(max_width: int = 1280, quality: int = 75) -> tuple[Frame
         img.save(buf, format="JPEG", quality=quality)
         data = buf.getvalue()
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    frame = Frame(jpeg=data, width=img.size[0], height=img.size[1], seq=1, ts_mono=time.monotonic())
+    frame = Frame(jpeg=data, width=img.size[0], height=img.size[1], t=time.monotonic())
     return frame, elapsed_ms
 
 
@@ -109,6 +110,12 @@ def build_provider(settings: AppSettings):
     model = settings.model
     key = get_api_key(p)
     if p == "gemini":
+        if settings.stream_mode == "live":
+            return GeminiLiveProvider(
+                model="gemini-4-live",
+                api_key=key,
+                base_url="https://generativelanguage.googleapis.com/v1beta",
+            )
         # Map Model Speed setting to Gemini thinking config
         thinking = "auto"
         if settings.model_speed == "Fastest":
@@ -155,21 +162,35 @@ async def _run_async(
 
     t_model = time.perf_counter()
     chunks: list[str] = []
+    mode_used = settings.stream_mode
     try:
         async for chunk in provider.stream(messages, images=images, max_tokens=256):
             if is_stopped():
                 timing.model_ms = (time.perf_counter() - t_model) * 1000.0
                 timing.total_ms = (time.perf_counter() - t_total) * 1000.0
-                return RunResult(ok=False, reply="".join(chunks), timing=timing, blocked_by_stop=True)
+                return RunResult(ok=False, reply="".join(chunks), timing=timing, blocked_by_stop=True, mode_used=mode_used)
             chunks.append(chunk)
-    except ProviderError as exc:
-        timing.model_ms = (time.perf_counter() - t_model) * 1000.0
-        timing.total_ms = (time.perf_counter() - t_total) * 1000.0
-        return RunResult(ok=False, reply="", timing=timing, error=str(exc))
     except Exception as exc:
-        timing.model_ms = (time.perf_counter() - t_model) * 1000.0
-        timing.total_ms = (time.perf_counter() - t_total) * 1000.0
-        return RunResult(ok=False, reply="", timing=timing, error=f"Error: {exc}")
+        # Safe fallback: if Gemini Live fails before yielding, retry once in screenshot mode.
+        if settings.stream_mode == "live" and settings.provider == "gemini" and not chunks and provider_override is None:
+            mode_used = "screenshot-fallback"
+            fallback_settings = AppSettings(**{**settings.to_dict(), "stream_mode": "screenshot"})
+            fallback_provider = build_provider(fallback_settings)
+            try:
+                async for chunk in fallback_provider.stream(messages, images=images, max_tokens=256):
+                    if is_stopped():
+                        timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+                        timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+                        return RunResult(ok=False, reply="".join(chunks), timing=timing, blocked_by_stop=True, mode_used=mode_used)
+                    chunks.append(chunk)
+            except Exception as fb_exc:
+                timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+                timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+                return RunResult(ok=False, reply="", timing=timing, error=f"Live & fallback failed: {fb_exc}", mode_used=mode_used)
+        else:
+            timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+            timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+            return RunResult(ok=False, reply="", timing=timing, error=str(exc), mode_used=mode_used)
 
     timing.model_ms = (time.perf_counter() - t_model) * 1000.0
     reply = "".join(chunks).strip()
@@ -186,7 +207,7 @@ async def _run_async(
         reply=reply,
         draw_ops=draw_ops,
         timing=timing,
-        mode_used=settings.stream_mode,
+        mode_used=mode_used,
     )
 
 

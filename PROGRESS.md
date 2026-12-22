@@ -34,3 +34,52 @@ Git branch: `my-skydive`
   - `freefall doctor --ping --ping-spec gemini:gemini-3.1-flash-lite`: **`ok  first token 1278 ms, total 1279 ms, reply 'ok'`**.
 - Verified other providers (`openai`, `anthropic`, `openrouter`, `ollama`, `fake:demo`) remain untouched and working.
 - Next: Add a Windows app settings store (outside the repo at `%USERPROFILE%\.my-skydive\settings.json`) and a fake-reply unit test for Gemini so tests pass without needing a live key.
+
+---
+
+## Step 3: Own branding and settings screen (Pass)
+
+- Added `src/freefall/my_skydive/` desktop app branded **My Skydive** (window title, Start Menu shortcut, About dialog).
+- Kept Freefall's MIT `LICENSE` untouched and credited Freefall (`github.com/walidboulanouar/freefall`) in the About dialog and report.
+- Built the **Settings** dialog (`app.py`) with: model provider, model name, model speed (`Default` / `Fastest`), action speed (`Deliberate` / `Balanced` / `Fast`), global shortcut, voice/text shortcut, capture mode (`screenshot` / `live`), optional limit-to-one-app (`Private mode`), note text color picker, external API key input (saved outside the repo), custom instructions box, and Save button.
+- Settings persist across restarts in `%USERPROFILE%\.my-skydive\settings.json` (outside the project folder).
+
+## Step 4: Small features (Pass)
+
+- **Custom instructions:** Added to every system prompt sent to the model.
+- **Action speed:** `Deliberate` (0.65 s), `Balanced` (0.22 s), `Fast` (0.05 s) pacing between steps.
+- **Voice/text switch + mute:** Button and `Ctrl+D` shortcut switch between voice and text in one session; Mute button saves state.
+- **Global shortcut:** `Ctrl+Space` default (changeable in Settings) via Win32 `RegisterHotKey`, plus background double-`Esc` emergency stop.
+- **Floating top-center panel:** Compact always-on-top bar with status badge, mode switch, text box, Voice/Text, Mic, Mute, Send, Stop, Clear Marks, Settings, and About.
+
+## Step 5: Teach mode (Pass)
+
+- Built transparent, click-through, topmost Windows overlay (`src/freefall/my_skydive/overlay.py`) using Win32 layered/transparent flags (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`).
+- Supports `arrow`, `circle`, `box`/`highlight`, `point`, `note`, and `clear`.
+- Uses the user's chosen `note_text_color` from Settings.
+- Mode switch in panel: **Do it for me** vs **Show me how**. In **Show me how** mode, the prompt explicitly forbids clicking/typing/sending/deleting and only runs overlay draw operations.
+- Tested drawing 4 marks over a throwaway Notepad window and clearing them cleanly.
+
+## Step 6: Live screen streaming with Gemini Live (Pass)
+
+- **Before (Screenshot mode, `gemini-3.1-flash-lite` HTTPS SSE):**
+  - Capture (`mss` + JPEG 1280px, 5 runs): avg **69.0 ms** (min 48.4 ms, max 146.5 ms), single frame **88 KB**.
+  - Full turn (`capture + model + response`): capture **47.6 ms**, model **6666.0 ms**, total **6778.5 ms** (`reply='OK'`).
+- **After (Live mode, `gemini-4-live` WebSocket `BidiGenerateContent`):**
+  - Direct live test (1024px JPEG): **2792.1 ms** (`reply='OK.'`).
+  - Full `run_request` (1280px JPEG + system prompt): capture **161.6 ms**, model **4314.5 ms**, total **4558.8 ms** (`reply='OK.'`).
+- Wired `live` and `screenshot` options into Settings, with automatic fallback to `screenshot` if Live fails before replying.
+- Kept privacy consent dialog before first capture/send and optional single-app (`private_app`) limit in Settings.
+
+## Step 7: Rust capture module (Skipped — not needed)
+
+- Measurements show Python screen capture is only **48–69 ms** (**0.7%–3.5%** of total turn time). Waiting on the remote Gemini API is **96.5%–99.3%** of total turn time.
+- Freefall's Windows client (`freefall-windows.exe`) also already includes native Rust capture (`Windows.Graphics.Capture` + D3D11 + WIC JPEG).
+- Therefore, adding another Rust capture extension module is **not justified**.
+
+## Step 8: Windows installer / launcher (Partial — Start Menu shortcut installed; MSI skipped)
+
+- WiX 5 (`wix`), Inno Setup (`iscc`), NSIS (`makensis`), and PyInstaller are **not installed** on this laptop. Per Rule 5, we skipped installing large external packaging software.
+- Created a zero-install one-click launcher (`My Skydive.cmd`) and installed a per-user Start Menu shortcut:
+  `C:\Users\thdav\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\My Skydive.lnk`
+- Tested full app launch, confirmation checks, double-`Esc` logic, Teach Mode overlay drawing, Clear Marks, and Stop on a throwaway blank Notepad window: **Pass**.
