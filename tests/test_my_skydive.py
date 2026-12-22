@@ -246,7 +246,7 @@ def test_live_tools_respect_mode_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
 
     show_names = {t.name for t in build_live_tools("show_me")}
-    assert show_names == {"draw_mark", "clear_marks"}
+    assert show_names == {"draw_mark", "clear_marks", "remember_fact", "forget_fact"}
 
     do_names = {t.name for t in build_live_tools("do_it")}
     assert {"open_app", "click_at", "type_text", "press_key", "scroll_screen", "draw_mark", "clear_marks"}.issubset(do_names)
