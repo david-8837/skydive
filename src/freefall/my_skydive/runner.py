@@ -15,6 +15,7 @@ from ..providers.base import Frame, Message, ProviderError
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini_live import GeminiLiveProvider
 from .executor import ActionOp, parse_action_commands
+from .memory import build_memories_block
 from .overlay import DrawOp, parse_teach_commands
 from .settings import AppSettings, get_api_key
 
@@ -132,6 +133,9 @@ def build_system_prompt(settings: AppSettings) -> str:
     profile = build_profile_block(settings)
     if profile:
         base += f"\n\n{profile}"
+    memories = build_memories_block()
+    if memories:
+        base += f"\n\n{memories}"
     if settings.custom_instructions.strip():
         base += f"\n\nUSER CUSTOM INSTRUCTIONS (always follow):\n{settings.custom_instructions.strip()}"
     return base

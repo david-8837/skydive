@@ -283,3 +283,28 @@ def test_user_profile_persists_and_injects_into_prompt(tmp_path):
     assert "Name: Thongam David" in block
     prompt = build_system_prompt(loaded)
     assert "Name: Thongam David" in prompt
+
+
+def test_persistent_memory_store_and_secret_block(tmp_path):
+    from freefall.my_skydive.memory import add_memory, build_memories_block, load_memories, remove_memory
+
+    mp = tmp_path / "memories.json"
+    ok, _msg, item = add_memory("User name is Thongam David", category="name", path=mp)
+    assert ok is True and item is not None
+
+    # Deduplication
+    ok2, msg2, _ = add_memory("user name is thongam david", category="name", path=mp)
+    assert ok2 is True and "Already" in msg2
+    assert len(load_memories(mp)) == 1
+
+    # Safety: refuse passwords / API keys
+    ok_sec, msg_sec, _ = add_memory("My password is supersecret", category="general", path=mp)
+    assert ok_sec is False and "safety" in msg_sec.lower()
+    assert len(load_memories(mp)) == 1
+
+    block = build_memories_block(mp)
+    assert "Thongam David" in block
+
+    removed = remove_memory(query="thongam", path=mp)
+    assert removed == 1
+    assert load_memories(mp) == []

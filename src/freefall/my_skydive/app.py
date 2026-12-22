@@ -15,6 +15,7 @@ from .hotkeys import GlobalHotkeyListener
 from .icons import make_card_icon, make_sidebar_badge
 from .island import DynamicIsland
 from .live_session import RealTimeLiveSession
+from .memory import add_memory, load_memories, remove_memory
 from .overlay import TeachOverlay
 from .runner import requires_confirmation
 from .settings import (
@@ -502,18 +503,57 @@ class MySkydiveApp:
 
         bbox = self._group_box("About you & preferences")
         self._bio_widget = tk.Text(
-            bbox, height=7, bg=INPUT_BG, fg=FG, insertbackground=FG,
+            bbox, height=4, bg=INPUT_BG, fg=FG, insertbackground=FG,
             relief="flat", font=("Segoe UI", 10), padx=10, pady=8, wrap="word"
         )
         self._bio_widget.pack(fill="both", expand=True)
         self._bio_widget.insert("1.0", self.user_bio_text)
 
-        hint = self._group_box("How this is used")
-        tk.Label(
-            hint,
-            text="Stored privately outside the project folder (%USERPROFILE%\\.my-skydive\\settings.json) and included when talking to your chosen AI model so it knows your name, favorite apps, and preferences.",
-            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
-        ).pack(fill="x")
+        # Saved AI Memories card (auto-updated when you say "remember this"!)
+        mbox = self._group_box("Saved memories (AI remembers these automatically)")
+        add_row = tk.Frame(mbox, bg=CARD_BG)
+        add_row.pack(fill="x", pady=(0, 6))
+        self._new_mem_var = tk.StringVar(value="")
+        self._rounded_entry(add_row, self._new_mem_var, width=420).pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        def _add_mem():
+            txt = self._new_mem_var.get().strip()
+            if not txt:
+                return
+            ok, msg, _item = add_memory(txt, category="general")
+            self._new_mem_var.set("")
+            self.status_var.set(msg if ok else msg[:48])
+            self._refresh_memories_list()
+
+        self._rounded_button(add_row, "+ Add", _add_mem, fill=BLUE, outline=None, fg="#FFFFFF", width=76, height=34).pack(side="right")
+
+        self._mem_list_frame = tk.Frame(mbox, bg=CARD_BG)
+        self._mem_list_frame.pack(fill="x")
+        self._refresh_memories_list()
+
+    def _refresh_memories_list(self) -> None:
+        if not hasattr(self, "_mem_list_frame") or not self._mem_list_frame.winfo_exists():
+            return
+        for child in self._mem_list_frame.winfo_children():
+            child.destroy()
+        items = load_memories()
+        if not items:
+            tk.Label(
+                self._mem_list_frame,
+                text="No memories yet. Say 'Remember that my name is ...' while chatting, or add one above.",
+                fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w", justify="left", wraplength=540
+            ).pack(fill="x", pady=2)
+            return
+        for m in items[-5:]:
+            row = tk.Frame(self._mem_list_frame, bg=INPUT_BG, padx=10, pady=4)
+            row.pack(fill="x", pady=2)
+            tk.Label(row, text=m.category.upper(), fg=BLUE, bg=INPUT_BG, font=("Segoe UI", 7, "bold"), width=10, anchor="w").pack(side="left")
+            tk.Label(row, text=m.fact, fg=FG, bg=INPUT_BG, font=("Segoe UI", 8), anchor="w", wraplength=390, justify="left").pack(side="left", fill="x", expand=True)
+            tk.Button(
+                row, text="×", command=lambda mid=m.id: (remove_memory(mid), self._refresh_memories_list()),
+                bg=INPUT_BG, fg=FG_MUTED, activebackground="#FF453A", activeforeground="#FFFFFF",
+                relief="flat", padx=6, pady=0, font=("Segoe UI", 9, "bold"), cursor="hand2"
+            ).pack(side="right")
 
     # --- Reusable Muelle/apple-design UI components ---
     def _section_title(self, title: str, subtitle: str = "") -> None:
@@ -1203,6 +1243,7 @@ class MySkydiveApp:
             on_cursor=lambda cx, cy, kind: self.root.after(0, lambda x=cx, y=cy, k=kind: self.overlay.show_cursor(x, y, k)),
             on_draw=lambda ops: self.root.after(0, lambda o=ops: self.overlay.apply(o, note_color=self.settings.note_text_color, normalized=True)),
             on_clear_marks=lambda: self.root.after(0, self.overlay.clear),
+            on_memory_changed=lambda: self.root.after(0, self._refresh_memories_list),
             confirm_fn=ask_confirm,
             screen_size=(sw, sh),
         )

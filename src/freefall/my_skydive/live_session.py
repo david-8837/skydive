@@ -28,6 +28,7 @@ from ..providers.gemini_live import (
     build_ws_url,
 )
 from .executor import ActionOp, execute_actions, norm_to_screen
+from .memory import add_memory, build_memories_block, remove_memory
 from .overlay import DrawOp
 from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
@@ -89,6 +90,27 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
             name="clear_marks",
             description="Erase all drawn marks on the screen overlay.",
             parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
+            name="remember_fact",
+            description="Save a fact about the user permanently when they say 'remember this', 'my name is...', 'I prefer...', etc. Never store passwords or API keys.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "fact": {"type": "string", "description": "Clear short fact, e.g. 'User name is Thongam David'"},
+                    "category": {"type": "string", "enum": ["name", "preference", "workflow", "general"]},
+                },
+                "required": ["fact"],
+            },
+        ),
+        ToolSpec(
+            name="forget_fact",
+            description="Forget a saved memory matching a keyword when the user asks you to forget something.",
+            parameters={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
         ),
     ]
     if mode == "show_me":
@@ -166,6 +188,7 @@ class RealTimeLiveSession:
         on_cursor: Callable[[int, int, str], None] | None = None,
         on_draw: Callable[[list[DrawOp]], None] | None = None,
         on_clear_marks: Callable[[], None] | None = None,
+        on_memory_changed: Callable[[], None] | None = None,
         confirm_fn: Callable[[str], bool] | None = None,
         screen_size: tuple[int, int] = (1920, 1080),
         api_key: str | None = None,
@@ -179,6 +202,7 @@ class RealTimeLiveSession:
         self.on_cursor = on_cursor
         self.on_draw = on_draw
         self.on_clear_marks = on_clear_marks
+        self.on_memory_changed = on_memory_changed
         self.confirm_fn = confirm_fn
         self.screen_w, self.screen_h = screen_size
         self._api_key = api_key or get_api_key("gemini") or ""
@@ -313,6 +337,21 @@ class RealTimeLiveSession:
                 self.on_clear_marks()
             return {"ok": True, "result": "Cleared all marks."}
 
+        if name == "remember_fact":
+            fact = str(args.get("fact", "")).strip()
+            cat = str(args.get("category", "general")).strip().lower()
+            ok, msg, _item = add_memory(fact, category=cat)
+            if ok and self.on_memory_changed:
+                self.on_memory_changed()
+            return {"ok": ok, "result": msg}
+
+        if name == "forget_fact":
+            q = str(args.get("query", "")).strip()
+            removed = remove_memory(query=q)
+            if removed > 0 and self.on_memory_changed:
+                self.on_memory_changed()
+            return {"ok": True, "result": f"Forgot {removed} matching memory item(s)."}
+
         if name == "draw_mark":
             kind = str(args.get("kind", "circle")).lower()
             x = float(args.get("x", 500))
@@ -429,6 +468,7 @@ class RealTimeLiveSession:
             )
         )
         profile_block = build_profile_block(self.settings)
+        memories_block = build_memories_block()
         setup_msg = build_setup_message(
             self.model,
             cfg,
@@ -437,8 +477,11 @@ class RealTimeLiveSession:
                 "You are My Skydive, a warm, fast, helpful real-time Windows voice desktop agent. "
                 "Always reply in English unless the user asks for another language. "
                 "Keep spoken replies short (1-2 sentences). "
+                "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
+                "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
                 + mode_guidance
                 + (f"\n\n{profile_block}" if profile_block else "")
+                + (f"\n\n{memories_block}" if memories_block else "")
                 + (
                     f"\n\nUser custom instructions:\n{self.settings.custom_instructions.strip()}"
                     if self.settings.custom_instructions.strip()
