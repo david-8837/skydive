@@ -250,8 +250,8 @@ class DynamicIsland:
         ih = max(COMPACT_H, int(round(self._cur_h)))
         cy = self._pill_top + ih // 2
         if self._showing_reply:
-            # Show full reply ONLY once the pill is wide & tall enough to hold it cleanly
-            ready = (self._cur_w >= self._target_w - 26) and (self._cur_h >= self._target_h - 8)
+            # Show full reply ONLY once the pill has fully bloomed open to hold it cleanly
+            ready = (self._cur_w >= self._target_w - 8) and (self._cur_h >= self._target_h - 4)
             if ready:
                 text_x = self.cx - (iw // 2) + PAD_LEFT
                 self.canvas.itemconfigure(self._text_item, anchor="w", font=("Segoe UI", 10, "bold"), text=self._display_text)
