@@ -1,4 +1,4 @@
-"""Agent runner connecting My Skydive GUI to Freefall providers & safety."""
+"""Agent runner connecting MySkydive GUI to model providers & safety."""
 
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def build_profile_block(settings: AppSettings) -> str:
 
 def build_system_prompt(settings: AppSettings) -> str:
     base = (
-        "You are My Skydive, a helpful Windows desktop assistant built on Freefall. "
+        "You are MySkydive, a helpful Windows desktop assistant. "
         "Keep answers concise, clear, and safe."
     )
     if settings.mode == "show_me":

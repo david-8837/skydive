@@ -1,9 +1,9 @@
 ; Inno Setup 6 script for My Skydive Windows installer.
 ; Built on Freefall (MIT License) — github.com/walidboulanouar/freefall
 
-#define AppName "My Skydive"
+#define AppName "MySkydive"
 #define AppVersion "0.1.0"
-#define AppPublisher "My Skydive (built on Freefall, MIT)"
+#define AppPublisher "MySkydive"
 #define AppExeName "My Skydive.exe"
 
 [Setup]

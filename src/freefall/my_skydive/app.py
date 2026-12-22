@@ -246,15 +246,15 @@ class MySkydiveApp:
         self._bind_drag(self.sidebar)
         self._bind_drag(spacer)
 
-        # Bottom sidebar rounded credit card (like Muelle)
+        # Bottom sidebar rounded GitHub card (MySkydive branding)
         credit_cv = tk.Canvas(self.sidebar, width=191, height=48, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
         credit_cv.pack(padx=12, pady=(0, 8))
         self._credit_bg_img = ImageTk.PhotoImage(
             _round_rect_img(191, 48, 11, CARD_BG, DIVIDER, 1, SIDEBAR_BG), master=self.root
         )
         credit_cv.create_image(0, 0, anchor="nw", image=self._credit_bg_img)
-        credit_cv.create_text(14, 17, text="★  Powered by Freefall", fill=FG, font=("Segoe UI", 8, "bold"), anchor="w")
-        credit_cv.create_text(14, 33, text="Open-source • MIT License", fill=FG_MUTED, font=("Segoe UI", 7), anchor="w")
+        credit_cv.create_text(14, 17, text="★  MySkydive on GitHub", fill=FG, font=("Segoe UI", 8, "bold"), anchor="w")
+        credit_cv.create_text(14, 33, text="david-8837/skydive • MIT", fill=FG_MUTED, font=("Segoe UI", 7), anchor="w")
         credit_cv.bind("<Button-1>", lambda _e: self.show_tab("about"))
 
         ver_row = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=8)
