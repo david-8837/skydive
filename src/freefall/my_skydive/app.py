@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from . import APP_CREDIT, APP_NAME, APP_VERSION, LICENSE_TEXT
 from .hotkeys import GlobalHotkeyListener
+from .icons import make_card_icon, make_sidebar_badge
 from .island import DynamicIsland
 from .live_session import RealTimeLiveSession
 from .overlay import TeachOverlay
@@ -340,18 +341,14 @@ class MySkydiveApp:
         self._nav_canvases: dict[str, tuple[tk.Canvas, int, int]] = {}
         self._nav_badge_imgs: list[ImageTk.PhotoImage] = []
 
-        for key, label, badge_color, glyph in NAV_ITEMS:
+        for key, label, badge_color, _glyph in NAV_ITEMS:
             cv = tk.Canvas(nav_wrap, width=195, height=34, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
             cv.pack(fill="x", pady=2)
             bg_id = cv.create_image(0, 0, anchor="nw", image=self._nav_pill_idle)
-            # Silky 8x anti-aliased circular icon badge (uses transparent RGBA mask)
-            badge_im = Image.new("RGBA", (22 * 8, 22 * 8), (0, 0, 0, 0))
-            ImageDraw.Draw(badge_im).ellipse((4, 4, 22 * 8 - 5, 22 * 8 - 5), fill=badge_color)
-            badge_photo = ImageTk.PhotoImage(badge_im.resize((22, 22), Image.Resampling.LANCZOS), master=self.root)
+            badge_photo = ImageTk.PhotoImage(make_sidebar_badge(key, badge_color, size=24), master=self.root)
             self._nav_badge_imgs.append(badge_photo)
             cv.create_image(18, 17, image=badge_photo)
-            cv.create_text(18, 17, text=glyph, fill="#FFFFFF", font=("Segoe UI", 9, "bold"))
-            tid = cv.create_text(38, 17, text=label, fill=FG, font=("Segoe UI", 10), anchor="w")
+            tid = cv.create_text(39, 17, text=label, fill=FG, font=("Segoe UI", 10), anchor="w")
             cv.bind("<Button-1>", lambda _e, k=key: self.show_tab(k))
             self._nav_canvases[key] = (cv, bg_id, tid)
 
@@ -510,11 +507,12 @@ class MySkydiveApp:
 
         def select(val: str):
             var.set(val)
-            for v, cv, bg_item, img_on, img_off in entries:
+            for v, cv, ids, img_on, img_off, ic_on, ic_off in entries:
                 sel = v == val
-                cv.itemconfigure(bg_item[0], image=img_on if sel else img_off)
+                cv.itemconfigure(ids[0], image=img_on if sel else img_off)
+                cv.itemconfigure(ids[1], image=ic_on if sel else ic_off)
 
-        for value, icon, title, desc in options:
+        for value, _icon, title, desc in options:
             sel = var.get() == value
             img_on = ImageTk.PhotoImage(
                 _round_rect_img(card_w, card_h, 14, CARD_SELECTED_BG, BLUE, 2, CONTENT_BG, check=True),
@@ -524,14 +522,16 @@ class MySkydiveApp:
                 _round_rect_img(card_w, card_h, 14, CARD_BG, DIVIDER, 1, CONTENT_BG, check=False),
                 master=self.root,
             )
+            card_ic_on = ImageTk.PhotoImage(make_card_icon(value, GREEN, size=34), master=self.root)
+            card_ic_off = ImageTk.PhotoImage(make_card_icon(value, FG, size=34), master=self.root)
             cv = tk.Canvas(row, width=card_w, height=card_h, bg=CONTENT_BG, highlightthickness=0, cursor="hand2")
             cv.pack(side="left", padx=5)
             bg_id = cv.create_image(0, 0, anchor="nw", image=img_on if sel else img_off)
-            cv.create_text(card_w // 2, 34, text=icon, fill=FG, font=("Segoe UI", 20))
+            ic_id = cv.create_image(card_w // 2, 34, image=card_ic_on if sel else card_ic_off)
             cv.create_text(card_w // 2, 68, text=title, fill=FG, font=("Segoe UI", 10, "bold"))
             cv.create_text(card_w // 2, 96, text=desc, fill=FG_MUTED, font=("Segoe UI", 8), width=card_w - 42, justify="center")
             cv.bind("<Button-1>", lambda _e, v=value: select(v))
-            entries.append((value, cv, [bg_id], img_on, img_off))
+            entries.append((value, cv, [bg_id, ic_id], img_on, img_off, card_ic_on, card_ic_off))
 
     def _dark_dropdown(self, parent: tk.Frame, var: tk.StringVar, values: tuple[str, ...], on_change=None) -> tk.OptionMenu:
         """Sleek dark dropdown menu (avoids bright white native Windows Combobox)."""
