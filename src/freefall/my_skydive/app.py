@@ -1,10 +1,9 @@
-"""My Skydive — Full Settings home window + Skydive-style Dynamic Island + Real-time Live voice."""
+"""My Skydive — macOS/Muelle-style sidebar Settings window + Dynamic Island + Real-time Live voice."""
 
 from __future__ import annotations
 
 import ctypes
 import sys
-import threading
 import tkinter as tk
 from tkinter import colorchooser, messagebox, ttk
 
@@ -16,11 +15,7 @@ from .overlay import TeachOverlay
 from .runner import requires_confirmation
 from .settings import (
     DEFAULT_MODELS,
-    VALID_ACTION_SPEEDS,
-    VALID_MODES,
-    VALID_MODEL_SPEEDS,
     VALID_PROVIDERS,
-    VALID_STREAM_MODES,
     AppSettings,
     has_api_key,
     load_settings,
@@ -28,17 +23,29 @@ from .settings import (
     set_external_api_key,
 )
 
-BG = "#0B1120"
-BG_CARD = "#111827"
-BG_INPUT = "#1E293B"
-BORDER = "#334155"
-FG = "#F8FAFC"
-FG_MUTED = "#94A3B8"
-ACCENT = "#2563EB"
-ACCENT_HOVER = "#1D4ED8"
-SKY = "#38BDF8"
-SUCCESS = "#10B981"
-WARN = "#F59E0B"
+# Exact Muelle / macOS System Settings dark palette
+SIDEBAR_BG = "#252527"
+CONTENT_BG = "#1C1C1E"
+CARD_BG = "#2A2A2D"
+CARD_SELECTED_BG = "#1F2D3D"
+INPUT_BG = "#36363A"
+DIVIDER = "#3A3A3D"
+BLUE = "#0A84FF"
+BLUE_HOVER = "#0070E0"
+FG = "#F5F5F7"
+FG_MUTED = "#98989D"
+GREEN = "#30D158"
+AMBER = "#FFD60A"
+
+NAV_ITEMS = (
+    ("general", "General", "#0A84FF", "⚡"),
+    ("model", "Model & Speed", "#BF5AF2", "🧠"),
+    ("island", "Island", "#FF375F", "☁"),
+    ("shortcuts", "Shortcuts", "#FF9F0A", "⌨"),
+    ("privacy", "Privacy & Keys", "#30D158", "🔒"),
+    ("instructions", "Instructions", "#64D2FF", "✎"),
+    ("about", "About", "#8E8E93", "ⓘ"),
+)
 
 
 def _enable_dpi_awareness() -> None:
@@ -54,63 +61,25 @@ def _enable_dpi_awareness() -> None:
 
 
 class MySkydiveApp:
-    """Starts as a full Settings window; Start launches the top-center Dynamic Island."""
+    """Muelle-style sidebar Settings window; Start launches the top-center Dynamic Island."""
 
     def __init__(self, settings: AppSettings | None = None):
         _enable_dpi_awareness()
         self.settings = settings or load_settings()
         self._live: RealTimeLiveSession | None = None
         self._active = False
+        self._current_tab = "general"
 
         self.root = tk.Tk()
         self.root.title(APP_NAME)
-        self.root.configure(bg=BG)
-        self.root.geometry("620x710")
-        self.root.resizable(False, False)
-
-        # Center main window on screen
+        self.root.configure(bg=CONTENT_BG)
+        w, h = 880, 620
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        self.root.geometry(f"620x710+{max(0, (sw - 620) // 2)}+{max(0, (sh - 710) // 2)}")
+        self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
+        self.root.minsize(820, 580)
 
-        self.overlay = TeachOverlay(self.root, note_color=self.settings.note_text_color)
-        self.island = DynamicIsland(
-            self.root,
-            on_toggle_pause=self.toggle_pause,
-            on_stop=self.stop_session,
-            on_open_settings=self.open_settings_window,
-            on_send_text=self.send_text_to_live,
-        )
-
-        self._build_home_window()
-        self._start_hotkeys()
-        self.root.protocol("WM_DELETE_WINDOW", self.close)
-
-    def _build_home_window(self) -> None:
-        # Header
-        hdr = tk.Frame(self.root, bg=BG, padx=26, pady=18)
-        hdr.pack(fill="x")
-
-        title_row = tk.Frame(hdr, bg=BG)
-        title_row.pack(fill="x")
-        tk.Label(title_row, text="●", fg=SKY, bg=BG, font=("Segoe UI", 14)).pack(side="left", padx=(0, 8))
-        tk.Label(title_row, text=APP_NAME, fg=FG, bg=BG, font=("Segoe UI", 20, "bold")).pack(side="left")
-        tk.Button(
-            title_row, text="About", command=self.open_about,
-            bg=BG_INPUT, fg=FG_MUTED, relief="flat", padx=12, pady=4,
-            font=("Segoe UI", 9), cursor="hand2"
-        ).pack(side="right")
-
-        tk.Label(
-            hdr,
-            text="Configure your model, voice, and safety settings below, then tap Start to launch the Dynamic Island.",
-            fg=FG_MUTED, bg=BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=560
-        ).pack(fill="x", pady=(6, 0))
-
-        # Settings card
-        card = tk.Frame(self.root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1, padx=20, pady=14)
-        card.pack(fill="both", expand=True, padx=26, pady=(0, 12))
-
+        # Shared form state variables across all sidebar tabs
         self.prov_var = tk.StringVar(value=self.settings.provider)
         self.model_var = tk.StringVar(value=self.settings.model)
         self.mode_var = tk.StringVar(value=self.settings.mode)
@@ -122,99 +91,382 @@ class MySkydiveApp:
         self.private_var = tk.StringVar(value=self.settings.private_app)
         self.color_var = tk.StringVar(value=self.settings.note_text_color)
         self.new_key_var = tk.StringVar(value="")
-        self.key_status_var = tk.StringVar()
+        self.custom_instructions_text = self.settings.custom_instructions
+        self.status_var = tk.StringVar(value="Ready to launch")
 
-        def row(label: str, make_widget, label_var: tk.StringVar | None = None, label_fg: str = FG_MUTED):
-            fr = tk.Frame(card, bg=BG_CARD)
-            fr.pack(fill="x", pady=4)
-            if label_var is not None:
-                lbl = tk.Label(fr, textvariable=label_var, fg=label_fg, bg=BG_CARD, width=22, anchor="w", font=("Segoe UI", 9))
-            else:
-                lbl = tk.Label(fr, text=label, fg=label_fg, bg=BG_CARD, width=22, anchor="w", font=("Segoe UI", 9))
-            lbl.pack(side="left")
-            w = make_widget(fr)
-            w.pack(side="left", fill="x", expand=True)
-            return w, lbl
-
-        def on_prov_change(_e=None):
-            p = self.prov_var.get()
-            if p in DEFAULT_MODELS:
-                self.model_var.set(DEFAULT_MODELS[p])
-            self._refresh_key_label()
-
-        cb_prov, _ = row("Model provider", lambda f: ttk.Combobox(f, textvariable=self.prov_var, values=VALID_PROVIDERS, state="readonly"))
-        cb_prov.bind("<<ComboboxSelected>>", on_prov_change)
-        row("Model name", lambda f: tk.Entry(f, textvariable=self.model_var, bg=BG_INPUT, fg=FG, insertbackground=FG, relief="flat"))
-        row("Mode", lambda f: ttk.Combobox(f, textvariable=self.mode_var, values=VALID_MODES, state="readonly"))
-        row("Capture mode", lambda f: ttk.Combobox(f, textvariable=self.stream_var, values=VALID_STREAM_MODES, state="readonly"))
-        row("Model speed", lambda f: ttk.Combobox(f, textvariable=self.mspeed_var, values=VALID_MODEL_SPEEDS, state="readonly"))
-        row("Action speed", lambda f: ttk.Combobox(f, textvariable=self.aspeed_var, values=VALID_ACTION_SPEEDS, state="readonly"))
-        row("Global shortcut", lambda f: tk.Entry(f, textvariable=self.hotkey_var, bg=BG_INPUT, fg=FG, insertbackground=FG, relief="flat"))
-        row("Voice / text shortcut", lambda f: tk.Entry(f, textvariable=self.vt_hotkey_var, bg=BG_INPUT, fg=FG, insertbackground=FG, relief="flat"))
-        row("Limit to one app (opt.)", lambda f: tk.Entry(f, textvariable=self.private_var, bg=BG_INPUT, fg=FG, insertbackground=FG, relief="flat"))
-
-        # Color picker row
-        cfr = tk.Frame(card, bg=BG_CARD)
-        cfr.pack(fill="x", pady=4)
-        tk.Label(cfr, text="Teach note text color", fg=FG_MUTED, bg=BG_CARD, width=22, anchor="w", font=("Segoe UI", 9)).pack(side="left")
-        tk.Entry(cfr, textvariable=self.color_var, bg=BG_INPUT, fg=FG, width=10, relief="flat").pack(side="left")
-        tk.Button(
-            cfr, text="Pick…", command=self._pick_color,
-            bg=BG_INPUT, fg=FG, relief="flat", padx=10, cursor="hand2"
-        ).pack(side="left", padx=8)
-
-        # API key row
-        _, self._key_lbl = row(
-            "",
-            lambda f: tk.Entry(f, textvariable=self.new_key_var, show="*", bg=BG_INPUT, fg=FG, insertbackground=FG, relief="flat"),
-            label_var=self.key_status_var,
+        self.overlay = TeachOverlay(self.root, note_color=self.settings.note_text_color)
+        self.island = DynamicIsland(
+            self.root,
+            on_toggle_pause=self.toggle_pause,
+            on_stop=self.stop_session,
+            on_open_settings=self.open_settings_window,
+            on_send_text=self.send_text_to_live,
         )
-        self._refresh_key_label()
 
-        # Custom instructions
-        tk.Label(
-            card, text="Custom instructions (added to every request):",
-            fg=FG_MUTED, bg=BG_CARD, anchor="w", font=("Segoe UI", 9)
-        ).pack(fill="x", pady=(10, 3))
-        self.instr_box = tk.Text(
-            card, height=4, bg=BG_INPUT, fg=FG, insertbackground=FG,
-            relief="flat", font=("Segoe UI", 9), padx=8, pady=6
+        self._nav_buttons: dict[str, tk.Frame] = {}
+        self._nav_labels: dict[str, list[tk.Label]] = {}
+        self._card_groups: dict[str, list[tuple[str, tk.Frame, tk.Label]]] = {}
+        self._instr_widget: tk.Text | None = None
+
+        self._build_shell()
+        self.show_tab("general")
+        self._start_hotkeys()
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _build_shell(self) -> None:
+        # Left sidebar
+        self.sidebar = tk.Frame(self.root, bg=SIDEBAR_BG, width=215)
+        self.sidebar.pack(side="left", fill="y")
+        self.sidebar.pack_propagate(False)
+
+        # Sidebar subtle decorative header dots (macOS/Muelle feel)
+        dots = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=16, pady=14)
+        dots.pack(fill="x")
+        for c in ("#FF5F57", "#FEBC2E", "#28C840"):
+            tk.Label(dots, text="●", fg=c, bg=SIDEBAR_BG, font=("Segoe UI", 10)).pack(side="left", padx=2)
+        tk.Label(dots, text=APP_NAME, fg=FG, bg=SIDEBAR_BG, font=("Segoe UI", 10, "bold")).pack(side="left", padx=(10, 0))
+
+        # Sidebar nav items
+        nav_wrap = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=10)
+        nav_wrap.pack(fill="x", pady=(4, 0))
+
+        for key, label, badge_color, glyph in NAV_ITEMS:
+            row = tk.Frame(nav_wrap, bg=SIDEBAR_BG, padx=8, pady=6, cursor="hand2")
+            row.pack(fill="x", pady=2)
+
+            badge = tk.Label(
+                row, text=glyph, bg=badge_color, fg="#FFFFFF",
+                font=("Segoe UI", 8, "bold"), width=2, pady=2, cursor="hand2"
+            )
+            badge.pack(side="left", padx=(0, 9))
+
+            lbl = tk.Label(
+                row, text=label, bg=SIDEBAR_BG, fg=FG,
+                font=("Segoe UI", 10), anchor="w", cursor="hand2"
+            )
+            lbl.pack(side="left", fill="x", expand=True)
+
+            self._nav_buttons[key] = row
+            self._nav_labels[key] = [lbl]
+            for w in (row, badge, lbl):
+                w.bind("<Button-1>", lambda _e, k=key: self.show_tab(k))
+
+        # Bottom sidebar footer card (like Muelle credit card)
+        spacer = tk.Frame(self.sidebar, bg=SIDEBAR_BG)
+        spacer.pack(fill="both", expand=True)
+
+        credit_card = tk.Frame(
+            self.sidebar, bg=CARD_BG, highlightbackground=DIVIDER, highlightthickness=1,
+            padx=10, pady=8, cursor="hand2"
         )
-        self.instr_box.pack(fill="x")
-        self.instr_box.insert("1.0", self.settings.custom_instructions)
+        credit_card.pack(fill="x", padx=12, pady=(0, 8))
+        tk.Label(credit_card, text="★  Powered by Freefall", fg=FG, bg=CARD_BG, font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
+        tk.Label(credit_card, text="Open-source • MIT License", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 7), anchor="w").pack(fill="x")
+        credit_card.bind("<Button-1>", lambda _e: self.show_tab("about"))
 
-        # Footer buttons: Save + big Start My Skydive button
-        ftr = tk.Frame(self.root, bg=BG, padx=26, pady=16)
-        ftr.pack(fill="x")
+        ver_row = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=8)
+        ver_row.pack(fill="x")
+        tk.Label(ver_row, text=APP_NAME, fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(ver_row, text=f"v{APP_VERSION}", fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 8)).pack(side="right")
 
-        self.save_status = tk.StringVar(value=f"Esc×2 emergency stop active  •  {APP_CREDIT.split('—')[0].strip()}")
-        tk.Label(ftr, textvariable=self.save_status, fg=FG_MUTED, bg=BG, font=("Segoe UI", 8)).pack(side="top", anchor="w", pady=(0, 8))
+        # Vertical hairline divider
+        tk.Frame(self.root, bg=DIVIDER, width=1).pack(side="left", fill="y")
 
-        btn_row = tk.Frame(ftr, bg=BG)
-        btn_row.pack(fill="x")
+        # Right area: top content + sticky bottom action bar
+        right = tk.Frame(self.root, bg=CONTENT_BG)
+        right.pack(side="left", fill="both", expand=True)
 
-        tk.Button(
-            btn_row, text="Save Settings", command=self.save_from_form,
-            bg=BG_INPUT, fg=FG, activebackground=BORDER, activeforeground=FG,
-            relief="flat", padx=18, pady=10, font=("Segoe UI", 10, "bold"), cursor="hand2"
-        ).pack(side="left")
+        self.content = tk.Frame(right, bg=CONTENT_BG, padx=28, pady=22)
+        self.content.pack(fill="both", expand=True)
+
+        # Sticky footer bar with Save + big Start My Skydive button
+        tk.Frame(right, bg=DIVIDER, height=1).pack(fill="x")
+        footer = tk.Frame(right, bg=SIDEBAR_BG, padx=24, pady=12)
+        footer.pack(fill="x")
+
+        tk.Label(footer, textvariable=self.status_var, fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 9)).pack(side="left")
 
         start_btn = tk.Button(
-            btn_row, text="▶  Start My Skydive", command=self.start_session,
-            bg=ACCENT, fg=FG, activebackground=ACCENT_HOVER, activeforeground=FG,
-            relief="flat", padx=26, pady=10, font=("Segoe UI", 11, "bold"), cursor="hand2"
+            footer, text="▶  Start My Skydive", command=self.start_session,
+            bg=BLUE, fg="#FFFFFF", activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
+            relief="flat", padx=20, pady=7, font=("Segoe UI", 10, "bold"), cursor="hand2"
         )
-        start_btn.pack(side="right", fill="x", expand=True, padx=(12, 0))
+        start_btn.pack(side="right", padx=(8, 0))
 
+        tk.Button(
+            footer, text="Save", command=self.save_from_form,
+            bg=INPUT_BG, fg=FG, activebackground=DIVIDER, activeforeground=FG,
+            relief="flat", padx=16, pady=7, font=("Segoe UI", 9, "bold"), cursor="hand2"
+        ).pack(side="right")
+
+    def _refresh_nav_styles(self) -> None:
+        for key, row in self._nav_buttons.items():
+            active = key == self._current_tab
+            bg = BLUE if active else SIDEBAR_BG
+            row.configure(bg=bg)
+            for lbl in self._nav_labels[key]:
+                lbl.configure(bg=bg, fg="#FFFFFF" if active else FG)
+
+    def _sync_instructions_from_widget(self) -> None:
+        if self._instr_widget is not None and self._instr_widget.winfo_exists():
+            self.custom_instructions_text = self._instr_widget.get("1.0", "end").strip()
+            self._instr_widget = None
+
+    def show_tab(self, tab_key: str) -> None:
+        self._sync_instructions_from_widget()
+        self._current_tab = tab_key
+        self._refresh_nav_styles()
+        self._card_groups.clear()
+
+        for child in self.content.winfo_children():
+            child.destroy()
+
+        builders = {
+            "general": self._render_general,
+            "model": self._render_model,
+            "island": self._render_island,
+            "shortcuts": self._render_shortcuts,
+            "privacy": self._render_privacy,
+            "instructions": self._render_instructions,
+            "about": self._render_about,
+        }
+        builders.get(tab_key, self._render_general)()
+
+    # --- Reusable Muelle-style UI components ---
+    def _section_title(self, title: str, subtitle: str = "") -> None:
+        tk.Label(self.content, text=title, fg=FG, bg=CONTENT_BG, font=("Segoe UI", 18, "bold"), anchor="w").pack(fill="x")
+        if subtitle:
+            tk.Label(self.content, text=subtitle, fg=FG_MUTED, bg=CONTENT_BG, font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(3, 14))
+        else:
+            tk.Frame(self.content, bg=CONTENT_BG, height=12).pack()
+
+    def _group_box(self, label: str = "") -> tk.Frame:
+        if label:
+            tk.Label(self.content, text=label, fg=FG_MUTED, bg=CONTENT_BG, font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", pady=(10, 5))
+        box = tk.Frame(self.content, bg=CARD_BG, highlightbackground=DIVIDER, highlightthickness=1, padx=14, pady=10)
+        box.pack(fill="x", pady=(0, 8))
+        return box
+
+    def _option_cards(self, group_name: str, var: tk.StringVar, options: list[tuple[str, str, str, str]]) -> None:
+        """Visual selectable cards with blue border & checkmark (like Muelle)."""
+        row = tk.Frame(self.content, bg=CONTENT_BG)
+        row.pack(fill="x", pady=(4, 10))
+        entries: list[tuple[str, tk.Frame, tk.Label]] = []
+        self._card_groups[group_name] = entries
+
+        def select(val: str):
+            var.set(val)
+            for v, frame, chk in entries:
+                sel = v == val
+                frame.configure(
+                    bg=CARD_SELECTED_BG if sel else CARD_BG,
+                    highlightbackground=BLUE if sel else DIVIDER,
+                    highlightthickness=2 if sel else 1,
+                )
+                chk.configure(fg=BLUE if sel else CARD_BG)
+                for sub in frame.winfo_children():
+                    if isinstance(sub, tk.Label) and sub is not chk:
+                        sub.configure(bg=CARD_SELECTED_BG if sel else CARD_BG)
+
+        for value, icon, title, desc in options:
+            sel = var.get() == value
+            card = tk.Frame(
+                row,
+                bg=CARD_SELECTED_BG if sel else CARD_BG,
+                highlightbackground=BLUE if sel else DIVIDER,
+                highlightthickness=2 if sel else 1,
+                padx=14, pady=12, cursor="hand2",
+            )
+            card.pack(side="left", fill="both", expand=True, padx=4)
+
+            chk = tk.Label(card, text="✔", fg=BLUE if sel else CARD_BG, bg=card.cget("bg"), font=("Segoe UI", 10, "bold"))
+            chk.place(relx=1.0, rely=0.0, anchor="ne", x=4, y=-4)
+
+            ic = tk.Label(card, text=icon, fg=FG, bg=card.cget("bg"), font=("Segoe UI", 20))
+            ic.pack(pady=(2, 4))
+            tl = tk.Label(card, text=title, fg=FG, bg=card.cget("bg"), font=("Segoe UI", 10, "bold"))
+            tl.pack()
+            ds = tk.Label(card, text=desc, fg=FG_MUTED, bg=card.cget("bg"), font=("Segoe UI", 8), wraplength=150, justify="center")
+            ds.pack(pady=(2, 0))
+
+            entries.append((value, card, chk))
+            for w in (card, ic, tl, ds, chk):
+                w.bind("<Button-1>", lambda _e, v=value: select(v))
+
+    def _setting_row(self, parent: tk.Frame, label: str, make_widget, divider_after: bool = False) -> tk.Widget:
+        fr = tk.Frame(parent, bg=CARD_BG, pady=6)
+        fr.pack(fill="x")
+        tk.Label(fr, text=label, fg=FG, bg=CARD_BG, width=22, anchor="w", font=("Segoe UI", 10)).pack(side="left")
+        w = make_widget(fr)
+        w.pack(side="right", fill="x", expand=True)
+        if divider_after:
+            tk.Frame(parent, bg=DIVIDER, height=1).pack(fill="x", pady=2)
+        return w
+
+    # --- Tab Pages ---
+    def _render_general(self) -> None:
+        self._section_title("General", "Choose how My Skydive works when you press Start.")
+
+        tk.Label(self.content, text="Assistant mode", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
+        self._option_cards(
+            "mode", self.mode_var,
+            [
+                ("do_it", "🖱", "Do it for me", "Clicks, types, and guides with its own cursor."),
+                ("show_me", "✎", "Show me how", "Only draws arrows and notes on screen."),
+            ],
+        )
+
+        tk.Label(self.content, text="Connection mode", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", pady=(6, 0))
+        self._option_cards(
+            "stream", self.stream_var,
+            [
+                ("live", "🎙", "Live Voice & Screen", "Fast real-time streaming via Gemini Live."),
+                ("screenshot", "🖼", "Screenshot Fallback", "Step-by-step screenshots for any provider."),
+            ],
+        )
+
+        box = self._group_box("Quick info")
+        tk.Label(
+            box,
+            text="Tap 'Start My Skydive' below to hide this window and launch the floating Dynamic Island at the top center of your screen.",
+            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x")
+
+    def _render_model(self) -> None:
+        self._section_title("Model & Speed", "Pick any AI provider and tune how fast it thinks and acts.")
+
+        box = self._group_box("AI Provider")
+        cb = self._setting_row(
+            box, "Provider",
+            lambda f: ttk.Combobox(f, textvariable=self.prov_var, values=VALID_PROVIDERS, state="readonly"),
+            divider_after=True,
+        )
+        cb.bind("<<ComboboxSelected>>", lambda _e: self.model_var.set(DEFAULT_MODELS.get(self.prov_var.get(), "")))
+        self._setting_row(
+            box, "Model name",
+            lambda f: tk.Entry(f, textvariable=self.model_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+        )
+
+        tk.Label(self.content, text="Model speed", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", pady=(10, 0))
+        self._option_cards(
+            "mspeed", self.mspeed_var,
+            [
+                ("Default", "⚖", "Default", "Balanced thinking and accuracy."),
+                ("Fastest", "⚡", "Fastest", "Lowest latency replies."),
+            ],
+        )
+
+        tk.Label(self.content, text="Action speed", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", pady=(4, 0))
+        self._option_cards(
+            "aspeed", self.aspeed_var,
+            [
+                ("Deliberate", "🐢", "Deliberate", "Slow, careful pauses."),
+                ("Balanced", "🎯", "Balanced", "Smooth everyday pace."),
+                ("Fast", "🚀", "Fast", "Minimal delay between steps."),
+            ],
+        )
+
+    def _render_island(self) -> None:
+        self._section_title("Dynamic Island", "Customize the floating top-center pill and Teach mode marks.")
+
+        box = self._group_box("Overlay appearance")
+        cfr = tk.Frame(box, bg=CARD_BG, pady=6)
+        cfr.pack(fill="x")
+        tk.Label(cfr, text="Teach note text color", fg=FG, bg=CARD_BG, width=22, anchor="w", font=("Segoe UI", 10)).pack(side="left")
+        tk.Button(
+            cfr, text="Pick Color…", command=self._pick_color,
+            bg=INPUT_BG, fg=FG, relief="flat", padx=12, pady=4, cursor="hand2"
+        ).pack(side="right")
+        tk.Entry(cfr, textvariable=self.color_var, bg=INPUT_BG, fg=FG, width=10, relief="flat", font=("Segoe UI", 10)).pack(side="right", padx=8)
+
+        pbox = self._group_box("Preview")
+        tk.Label(
+            pbox,
+            text="The Dynamic Island floats at the top center with a glowing blue cloud-cursor badge, Listening status, Pause/Play, Stop, and a live black reply bubble.",
+            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x", pady=(0, 8))
+        tk.Button(
+            pbox, text="Preview Reply Bubble", command=lambda: (self.island.show(), self.island.set_status("Listening"), self.island.show_reply("Yes, I can hear you", auto_hide_ms=4000)),
+            bg=BLUE, fg="#FFFFFF", relief="flat", padx=14, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2"
+        ).pack(anchor="w")
+
+    def _render_shortcuts(self) -> None:
+        self._section_title("Shortcuts", "Global keyboard controls that work from any Windows app.")
+
+        box = self._group_box("Custom shortcuts")
+        self._setting_row(
+            box, "Open / type shortcut",
+            lambda f: tk.Entry(f, textvariable=self.hotkey_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+            divider_after=True,
+        )
+        self._setting_row(
+            box, "Pause / resume shortcut",
+            lambda f: tk.Entry(f, textvariable=self.vt_hotkey_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+        )
+
+        sbox = self._group_box("Emergency stop (always on)")
+        tk.Label(
+            sbox,
+            text="Press Esc twice within 1 second from any app to immediately stop listening, clear overlay marks, and return to this window.",
+            fg=GREEN, bg=CARD_BG, font=("Segoe UI", 9, "bold"), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x")
+
+    def _render_privacy(self) -> None:
+        self._section_title("Privacy & Keys", "Your API keys stay outside the project folder and are never logged.")
+
+        ok = has_api_key(self.prov_var.get())
+        kbox = self._group_box("API key")
+        status_lbl = tk.Label(
+            kbox,
+            text=f"{self.prov_var.get().upper()} key: {'Saved ✓' if ok else 'Missing — paste below'}",
+            fg=GREEN if ok else AMBER, bg=CARD_BG, font=("Segoe UI", 9, "bold"), anchor="w",
+        )
+        status_lbl.pack(fill="x", pady=(0, 6))
+        self._setting_row(
+            kbox, "New API key (optional)",
+            lambda f: tk.Entry(f, textvariable=self.new_key_var, show="*", bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+        )
+
+        pbox = self._group_box("Screen privacy")
+        self._setting_row(
+            pbox, "Limit capture to one app",
+            lambda f: tk.Entry(f, textvariable=self.private_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
+        )
+        tk.Label(
+            pbox,
+            text="Consent is always asked before anything is captured or sent. Confirmations before send, delete, buy, pay, or password actions are permanently enabled.",
+            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x", pady=(6, 0))
+
+    def _render_instructions(self) -> None:
+        self._section_title("Custom Instructions", "These rules are added to every request sent to your AI model.")
+
+        box = self._group_box()
+        self._instr_widget = tk.Text(
+            box, height=9, bg=INPUT_BG, fg=FG, insertbackground=FG,
+            relief="flat", font=("Segoe UI", 10), padx=10, pady=10
+        )
+        self._instr_widget.pack(fill="both", expand=True)
+        self._instr_widget.insert("1.0", self.custom_instructions_text)
+
+    def _render_about(self) -> None:
+        self._section_title(f"About {APP_NAME}", f"Version {APP_VERSION}")
+
+        box = self._group_box("Credits & License")
+        tk.Label(
+            box, text=APP_CREDIT, fg=SKY if (SKY := "#64D2FF") else FG, bg=CARD_BG,
+            font=("Segoe UI", 10, "bold"), anchor="w"
+        ).pack(fill="x", pady=(0, 8))
+        tk.Label(
+            box, text=LICENSE_TEXT, fg=FG_MUTED, bg=CARD_BG,
+            font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x")
+
+    # --- Actions ---
     def _pick_color(self) -> None:
         chosen = colorchooser.askcolor(color=self.color_var.get(), parent=self.root)
         if chosen and chosen[1]:
             self.color_var.set(chosen[1])
-
-    def _refresh_key_label(self) -> None:
-        ok = has_api_key(self.prov_var.get())
-        self.key_status_var.set("API key (Saved)" if ok else "API key (Missing)")
-        self._key_lbl.configure(fg=SUCCESS if ok else WARN)
 
     def _start_hotkeys(self) -> None:
         if hasattr(self, "hotkeys") and self.hotkeys:
@@ -235,6 +487,7 @@ class MySkydiveApp:
             self.open_settings_window()
 
     def save_from_form(self) -> None:
+        self._sync_instructions_from_widget()
         self.settings.provider = self.prov_var.get()
         self.settings.model = self.model_var.get().strip()
         self.settings.mode = self.mode_var.get()
@@ -245,17 +498,16 @@ class MySkydiveApp:
         self.settings.voice_text_shortcut = self.vt_hotkey_var.get().strip() or "Ctrl+D"
         self.settings.private_app = self.private_var.get().strip()
         self.settings.note_text_color = self.color_var.get().strip() or "#FFD60A"
-        self.settings.custom_instructions = self.instr_box.get("1.0", "end").strip()
+        self.settings.custom_instructions = self.custom_instructions_text
         save_settings(self.settings)
 
         if self.new_key_var.get().strip():
             set_external_api_key(self.settings.provider, self.new_key_var.get().strip())
             self.new_key_var.set("")
-            self._refresh_key_label()
 
         self.overlay.set_note_color(self.settings.note_text_color)
         self._start_hotkeys()
-        self.save_status.set("Settings saved.")
+        self.status_var.set("Settings saved ✓")
 
     def _ensure_consent(self) -> bool:
         if not self.settings.needs_consent():
@@ -281,10 +533,9 @@ class MySkydiveApp:
     def start_session(self) -> None:
         self.save_from_form()
         if not self._ensure_consent():
-            self.save_status.set("Consent declined — nothing was captured or sent.")
+            self.status_var.set("Consent declined — nothing sent.")
             return
 
-        # Hide full Settings window and show the Skydive-style Dynamic Island
         self.root.withdraw()
         self.island.set_status("Connecting")
         self.island.show()
@@ -326,25 +577,12 @@ class MySkydiveApp:
         self.island.hide_reply()
         self.island.hide()
         self.open_settings_window()
-        self.save_status.set("Stopped cleanly. Ready to start again.")
+        self.status_var.set("Stopped cleanly.")
 
     def open_settings_window(self) -> None:
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
-
-    def open_about(self) -> None:
-        messagebox.showinfo(
-            f"About {APP_NAME}",
-            f"{APP_NAME} v{APP_VERSION}\n\n"
-            f"{APP_CREDIT}\n\n"
-            "Safety features kept active:\n"
-            "• Consent before any screen capture or live audio\n"
-            "• Confirmation before sending, deleting, buying, or paying\n"
-            "• Double-Esc emergency stop from any app\n\n"
-            f"{LICENSE_TEXT}",
-            parent=self.root,
-        )
 
     def close(self) -> None:
         if self._live:
