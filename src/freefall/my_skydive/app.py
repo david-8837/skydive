@@ -168,14 +168,29 @@ class MySkydiveApp:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
     def _start_drag(self, event) -> None:
+        if self._maximized:
+            return
+        if sys.platform == "win32":
+            try:
+                hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                ctypes.windll.user32.ReleaseCapture()
+                # Native Windows title-bar drag (WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2)
+                ctypes.windll.user32.SendMessageW(hwnd, 0x00A1, 2, 0)
+                return
+            except Exception:
+                pass
         self._drag_origin = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
 
     def _on_drag(self, event) -> None:
-        if self._maximized:
+        if self._maximized or sys.platform == "win32":
             return
         x = event.x_root - self._drag_origin[0]
         y = event.y_root - self._drag_origin[1]
         self.root.geometry(f"+{x}+{y}")
+
+    def _bind_drag(self, widget: tk.Misc) -> None:
+        widget.bind("<ButtonPress-1>", self._start_drag, add="+")
+        widget.bind("<B1-Motion>", self._on_drag, add="+")
 
     def _minimize_window(self) -> None:
         # Windows overrideredirect windows need temporary restore to minimize cleanly
@@ -276,6 +291,8 @@ class MySkydiveApp:
         # Bottom sidebar footer card (like Muelle credit card)
         spacer = tk.Frame(self.sidebar, bg=SIDEBAR_BG)
         spacer.pack(fill="both", expand=True)
+        self._bind_drag(self.sidebar)
+        self._bind_drag(spacer)
 
         credit_card = tk.Frame(
             self.sidebar, bg=CARD_BG, highlightbackground=DIVIDER, highlightthickness=1,
@@ -311,8 +328,11 @@ class MySkydiveApp:
         tk.Frame(right, bg=DIVIDER, height=1).pack(fill="x")
         footer = tk.Frame(right, bg=SIDEBAR_BG, padx=24, pady=12)
         footer.pack(fill="x")
+        self._bind_drag(footer)
 
-        tk.Label(footer, textvariable=self.status_var, fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 9)).pack(side="left")
+        status_lbl = tk.Label(footer, textvariable=self.status_var, fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 9))
+        status_lbl.pack(side="left")
+        self._bind_drag(status_lbl)
 
         self.start_btn = tk.Button(
             footer, text="▶  Start My Skydive", command=self.toggle_session,
@@ -362,9 +382,13 @@ class MySkydiveApp:
 
     # --- Reusable Muelle-style UI components ---
     def _section_title(self, title: str, subtitle: str = "") -> None:
-        tk.Label(self.content, text=title, fg=FG, bg=CONTENT_BG, font=("Segoe UI", 18, "bold"), anchor="w").pack(fill="x")
+        t = tk.Label(self.content, text=title, fg=FG, bg=CONTENT_BG, font=("Segoe UI", 18, "bold"), anchor="w")
+        t.pack(fill="x")
+        self._bind_drag(t)
         if subtitle:
-            tk.Label(self.content, text=subtitle, fg=FG_MUTED, bg=CONTENT_BG, font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(3, 14))
+            s = tk.Label(self.content, text=subtitle, fg=FG_MUTED, bg=CONTENT_BG, font=("Segoe UI", 9), anchor="w")
+            s.pack(fill="x", pady=(3, 14))
+            self._bind_drag(s)
         else:
             tk.Frame(self.content, bg=CONTENT_BG, height=12).pack()
 
