@@ -88,19 +88,20 @@ def find_element_center(
     if not clean or sys.platform != "win32":
         return None
     try:
+        # Wrap script block so named arguments bind cleanly in powershell -Command
+        wrapped = (
+            f"& {{\n{_PS_SCRIPT}\n}} "
+            f"-Query {json.dumps(clean)} "
+            f"-ScreenW {int(screen_w)} "
+            f"-ScreenH {int(screen_h)}"
+        )
         proc = subprocess.run(
             [
                 "powershell.exe",
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                _PS_SCRIPT,
-                "-Query",
-                clean,
-                "-ScreenW",
-                str(int(screen_w)),
-                "-ScreenH",
-                str(int(screen_h)),
+                wrapped,
             ],
             capture_output=True,
             text=True,
