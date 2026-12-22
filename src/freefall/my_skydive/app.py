@@ -51,6 +51,31 @@ NAV_ITEMS = (
 )
 
 
+def _smooth_circle_img(size: int, fill: str, bg: str, glyph: str = "", glyph_color: str = "#000000") -> Image.Image:
+    """Render an 8x supersampled silky anti-aliased circle (optional hover glyph)."""
+    s = 8
+    S = size * s
+    img = Image.new("RGB", (S, S), bg)
+    d = ImageDraw.Draw(img)
+    pad = s // 2
+    d.ellipse((pad, pad, S - pad - 1, S - pad - 1), fill=fill)
+    if glyph:
+        c = S // 2
+        lw = max(2, int(1.4 * s))
+        if glyph == "x":
+            o = int(2.6 * s)
+            d.line([(c - o, c - o), (c + o, c + o)], fill=glyph_color, width=lw)
+            d.line([(c + o, c - o), (c - o, c + o)], fill=glyph_color, width=lw)
+        elif glyph == "-":
+            o = int(3.0 * s)
+            d.line([(c - o, c), (c + o, c)], fill=glyph_color, width=lw)
+        elif glyph == "+":
+            o = int(2.6 * s)
+            d.polygon([(c - o, c - o), (c + o - 2 * s, c - o), (c - o, c + o - 2 * s)], fill=glyph_color)
+            d.polygon([(c + o, c + o), (c - o + 2 * s, c + o), (c + o, c - o + 2 * s)], fill=glyph_color)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
 def _round_rect_img(
     width: int,
     height: int,
@@ -265,26 +290,26 @@ class MySkydiveApp:
         dots.bind("<B1-Motion>", self._on_drag)
 
         dot_defs = (
-            ("#FF5F57", "×", "#4D0000", self.close),
-            ("#FEBC2E", "−", "#5C3C00", self._minimize_window),
-            ("#28C840", "⤢", "#004D12", self._toggle_maximize),
+            ("#FF5F57", "x", "#4D0000", self.close),
+            ("#FEBC2E", "-", "#5C3C00", self._minimize_window),
+            ("#28C840", "+", "#004D12", self._toggle_maximize),
         )
-        dot_widgets: list[tuple[tk.Canvas, int, int, str, str]] = []
+        self._dot_imgs: list[tuple[tk.Label, ImageTk.PhotoImage, ImageTk.PhotoImage]] = []
         for fill, glyph, gcolor, cmd in dot_defs:
-            cv = tk.Canvas(dots, width=14, height=14, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
-            cv.pack(side="left", padx=4)
-            cv.create_oval(1, 1, 13, 13, fill=fill, outline="")
-            tid = cv.create_text(7, 7, text="", fill=gcolor, font=("Segoe UI", 8, "bold"))
-            cv.bind("<Button-1>", lambda _e, fn=cmd: fn())
-            dot_widgets.append((cv, tid, 0, glyph, gcolor))
+            img_idle = ImageTk.PhotoImage(_smooth_circle_img(14, fill, SIDEBAR_BG), master=self.root)
+            img_hov = ImageTk.PhotoImage(_smooth_circle_img(14, fill, SIDEBAR_BG, glyph, gcolor), master=self.root)
+            dl = tk.Label(dots, image=img_idle, bg=SIDEBAR_BG, cursor="hand2", bd=0)
+            dl.pack(side="left", padx=4)
+            dl.bind("<Button-1>", lambda _e, fn=cmd: fn())
+            self._dot_imgs.append((dl, img_idle, img_hov))
 
         def _hover_dots(show: bool):
-            for cv, tid, _i, glyph, _gc in dot_widgets:
-                cv.itemconfigure(tid, text=glyph if show else "")
+            for dl, img_idle, img_hov in self._dot_imgs:
+                dl.configure(image=img_hov if show else img_idle)
 
-        for cv, *_ in dot_widgets:
-            cv.bind("<Enter>", lambda _e: _hover_dots(True))
-            cv.bind("<Leave>", lambda _e: _hover_dots(False))
+        for dl, *_ in self._dot_imgs:
+            dl.bind("<Enter>", lambda _e: _hover_dots(True))
+            dl.bind("<Leave>", lambda _e: _hover_dots(False))
 
         # Brand row directly below the traffic lights
         brand = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=4)
@@ -313,13 +338,18 @@ class MySkydiveApp:
             _round_rect_img(195, 34, 8, SIDEBAR_BG, None, 0, SIDEBAR_BG), master=self.root
         )
         self._nav_canvases: dict[str, tuple[tk.Canvas, int, int]] = {}
+        self._nav_badge_imgs: list[ImageTk.PhotoImage] = []
 
         for key, label, badge_color, glyph in NAV_ITEMS:
             cv = tk.Canvas(nav_wrap, width=195, height=34, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
             cv.pack(fill="x", pady=2)
             bg_id = cv.create_image(0, 0, anchor="nw", image=self._nav_pill_idle)
-            # Rounded icon badge on the left
-            cv.create_oval(7, 6, 29, 28, fill=badge_color, outline="")
+            # Silky 8x anti-aliased circular icon badge (uses transparent RGBA mask)
+            badge_im = Image.new("RGBA", (22 * 8, 22 * 8), (0, 0, 0, 0))
+            ImageDraw.Draw(badge_im).ellipse((4, 4, 22 * 8 - 5, 22 * 8 - 5), fill=badge_color)
+            badge_photo = ImageTk.PhotoImage(badge_im.resize((22, 22), Image.Resampling.LANCZOS), master=self.root)
+            self._nav_badge_imgs.append(badge_photo)
+            cv.create_image(18, 17, image=badge_photo)
             cv.create_text(18, 17, text=glyph, fill="#FFFFFF", font=("Segoe UI", 9, "bold"))
             tid = cv.create_text(38, 17, text=label, fill=FG, font=("Segoe UI", 10), anchor="w")
             cv.bind("<Button-1>", lambda _e, k=key: self.show_tab(k))
