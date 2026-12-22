@@ -44,6 +44,7 @@ AMBER = "#FFD60A"
 
 NAV_ITEMS = (
     ("profile", "Profile", "#5E5CE6", "👤"),
+    ("memory", "Memory", "#FF2D55", "★"),
     ("general", "General", "#0A84FF", "⚡"),
     ("model", "Model & Speed", "#BF5AF2", "🧠"),
     ("island", "Island", "#FF375F", "☁"),
@@ -454,6 +455,7 @@ class MySkydiveApp:
         """Build every screen once at startup so tab switching is instant (<1 ms) with zero flicker."""
         builders = {
             "profile": self._render_profile,
+            "memory": self._render_memory,
             "general": self._render_general,
             "model": self._render_model,
             "island": self._render_island,
@@ -503,16 +505,18 @@ class MySkydiveApp:
 
         bbox = self._group_box("About you & preferences")
         self._bio_widget = tk.Text(
-            bbox, height=4, bg=INPUT_BG, fg=FG, insertbackground=FG,
+            bbox, height=6, bg=INPUT_BG, fg=FG, insertbackground=FG,
             relief="flat", font=("Segoe UI", 10), padx=10, pady=8, wrap="word"
         )
         self._bio_widget.pack(fill="both", expand=True)
         self._bio_widget.insert("1.0", self.user_bio_text)
 
-        # Saved AI Memories card (auto-updated when you say "remember this"!)
-        mbox = self._group_box("Saved memories (AI remembers these automatically)")
-        add_row = tk.Frame(mbox, bg=CARD_BG)
-        add_row.pack(fill="x", pady=(0, 6))
+    def _render_memory(self) -> None:
+        self._section_title("Saved Memory", "Everything My Skydive remembers about you across restarts.")
+
+        add_box = self._group_box("Add a memory manually")
+        add_row = tk.Frame(add_box, bg=CARD_BG)
+        add_row.pack(fill="x")
         self._new_mem_var = tk.StringVar(value="")
         self._rounded_entry(add_row, self._new_mem_var, width=420).pack(side="left", fill="x", expand=True, padx=(0, 8))
 
@@ -527,8 +531,18 @@ class MySkydiveApp:
 
         self._rounded_button(add_row, "+ Add", _add_mem, fill=BLUE, outline=None, fg="#FFFFFF", width=76, height=34).pack(side="right")
 
-        self._mem_list_frame = tk.Frame(mbox, bg=CARD_BG)
-        self._mem_list_frame.pack(fill="x")
+        list_box = self._group_box("What your AI remembers")
+        self._mem_count_lbl = tk.Label(list_box, text="", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8, "bold"), anchor="w")
+        self._mem_count_lbl.pack(fill="x", pady=(0, 4))
+
+        # Scrollable list so ALL memories are visible (not capped to 5!)
+        list_cv = tk.Canvas(list_box, bg=CARD_BG, highlightthickness=0, height=280)
+        list_cv.pack(fill="both", expand=True)
+        self._mem_list_frame = tk.Frame(list_cv, bg=CARD_BG)
+        mem_win = list_cv.create_window(0, 0, anchor="nw", window=self._mem_list_frame)
+        self._mem_list_frame.bind("<Configure>", lambda _e: list_cv.configure(scrollregion=list_cv.bbox("all")))
+        list_cv.bind("<Configure>", lambda e: list_cv.itemconfigure(mem_win, width=e.width))
+        list_cv.bind("<MouseWheel>", lambda e: list_cv.yview_scroll(int(-1 * (e.delta / 120)), "units"))
         self._refresh_memories_list()
 
     def _refresh_memories_list(self) -> None:
@@ -537,22 +551,24 @@ class MySkydiveApp:
         for child in self._mem_list_frame.winfo_children():
             child.destroy()
         items = load_memories()
+        if hasattr(self, "_mem_count_lbl") and self._mem_count_lbl.winfo_exists():
+            self._mem_count_lbl.configure(text=f"{len(items)} saved memory item(s)  •  stored in %USERPROFILE%\\.my-skydive\\memories.json")
         if not items:
             tk.Label(
                 self._mem_list_frame,
-                text="No memories yet. Say 'Remember that my name is ...' while chatting, or add one above.",
-                fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w", justify="left", wraplength=540
-            ).pack(fill="x", pady=2)
+                text="No memories saved yet.\nWhile talking, say 'Remember that my name is ...' or add one above.",
+                fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+            ).pack(fill="x", pady=8)
             return
-        for m in items[-5:]:
-            row = tk.Frame(self._mem_list_frame, bg=INPUT_BG, padx=10, pady=4)
+        for m in reversed(items):
+            row = tk.Frame(self._mem_list_frame, bg=INPUT_BG, padx=10, pady=6)
             row.pack(fill="x", pady=2)
-            tk.Label(row, text=m.category.upper(), fg=BLUE, bg=INPUT_BG, font=("Segoe UI", 7, "bold"), width=10, anchor="w").pack(side="left")
-            tk.Label(row, text=m.fact, fg=FG, bg=INPUT_BG, font=("Segoe UI", 8), anchor="w", wraplength=390, justify="left").pack(side="left", fill="x", expand=True)
+            tk.Label(row, text=m.category.upper(), fg=BLUE, bg=INPUT_BG, font=("Segoe UI", 7, "bold"), width=11, anchor="w").pack(side="left")
+            tk.Label(row, text=m.fact, fg=FG, bg=INPUT_BG, font=("Segoe UI", 9), anchor="w", wraplength=410, justify="left").pack(side="left", fill="x", expand=True)
             tk.Button(
                 row, text="×", command=lambda mid=m.id: (remove_memory(mid), self._refresh_memories_list()),
                 bg=INPUT_BG, fg=FG_MUTED, activebackground="#FF453A", activeforeground="#FFFFFF",
-                relief="flat", padx=6, pady=0, font=("Segoe UI", 9, "bold"), cursor="hand2"
+                relief="flat", padx=7, pady=0, font=("Segoe UI", 10, "bold"), cursor="hand2"
             ).pack(side="right")
 
     # --- Reusable Muelle/apple-design UI components ---

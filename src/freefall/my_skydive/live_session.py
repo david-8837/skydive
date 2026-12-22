@@ -533,6 +533,30 @@ class RealTimeLiveSession:
         except Exception:
             out_stream = None
 
+        # Dedicated non-blocking audio playback queue + thread so recv_loop NEVER stalls!
+        import queue as _q
+
+        playback_queue: _q.Queue[bytes | None] = _q.Queue(maxsize=200)
+        playback_thread: threading.Thread | None = None
+        if out_stream is not None:
+            def _playback_worker():
+                while not self._stop_event.is_set():
+                    try:
+                        chunk = playback_queue.get(timeout=0.1)
+                    except _q.Empty:
+                        continue
+                    if chunk is None:
+                        break
+                    if self._paused.is_set():
+                        continue
+                    try:
+                        out_stream.write(chunk)
+                    except Exception:
+                        pass
+
+            playback_thread = threading.Thread(target=_playback_worker, daemon=True)
+            playback_thread.start()
+
         self.on_status("Connecting")
         try:
             async with connect(ws_url, additional_headers=headers, ssl=ssl_ctx, open_timeout=15) as ws:
@@ -578,7 +602,8 @@ class RealTimeLiveSession:
                         self._force_frame.clear()
                         last_sent = now
                         try:
-                            frame, _ms = capture_screen_jpeg(max_width=1280, quality=72)
+                            # Run capture off the asyncio loop so incoming audio NEVER pauses/stutters!
+                            frame, _ms = await asyncio.to_thread(capture_screen_jpeg, 1280, 72)
                             msg = {
                                 "realtimeInput": {
                                     "video": {
@@ -609,6 +634,8 @@ class RealTimeLiveSession:
 
                 async def recv_loop():
                     turn_buf: list[str] = []
+                    part_text_buf: list[str] = []
+                    saw_out_transcript = False
                     while not self._stop_event.is_set():
                         try:
                             raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
@@ -637,37 +664,50 @@ class RealTimeLiveSession:
                         if not sc:
                             continue
 
-                        # Handle spoken audio chunks
+                        # Queue spoken audio chunks onto dedicated playback thread (non-blocking!)
                         model_turn = sc.get("modelTurn") or {}
                         for part in model_turn.get("parts") or []:
                             inline = part.get("inlineData") or {}
                             if inline.get("mimeType", "").startswith("audio/pcm") and inline.get("data"):
                                 if out_stream is not None and not self._paused.is_set():
                                     try:
-                                        out_stream.write(base64.b64decode(inline["data"]))
+                                        pcm_out = base64.b64decode(inline["data"])
+                                        if not playback_queue.full():
+                                            playback_queue.put_nowait(pcm_out)
                                     except Exception:
                                         pass
                             txt = part.get("text")
                             if txt and not part.get("thought"):
-                                turn_buf.append(txt)
-                                self.on_status("Speaking")
-                                self.on_reply("".join(turn_buf).strip())
+                                part_text_buf.append(txt)
 
-                        # Live audio transcription (what Gemini is saying out loud)
+                        # Prefer outputTranscription so replies NEVER duplicate with modelTurn text!
                         out_tr = sc.get("outputTranscription") or {}
                         if out_tr.get("text"):
+                            saw_out_transcript = True
                             turn_buf.append(out_tr["text"])
                             self.on_status("Speaking")
                             self.on_reply("".join(turn_buf).strip())
+                        elif not saw_out_transcript and part_text_buf:
+                            self.on_status("Speaking")
+                            self.on_reply("".join(part_text_buf).strip())
 
-                        # Handle interruption / barge-in
+                        # Handle interruption / barge-in: drain queued audio immediately!
                         if sc.get("interrupted"):
                             turn_buf.clear()
+                            part_text_buf.clear()
+                            saw_out_transcript = False
+                            while not playback_queue.empty():
+                                try:
+                                    playback_queue.get_nowait()
+                                except _q.Empty:
+                                    break
                             self.on_status("Listening")
 
                         if sc.get("turnComplete"):
-                            full = "".join(turn_buf).strip()
+                            full = "".join(turn_buf if saw_out_transcript else part_text_buf).strip()
                             turn_buf.clear()
+                            part_text_buf.clear()
+                            saw_out_transcript = False
                             if full and self.on_turn_text:
                                 self.on_turn_text(full)
                             if not self._paused.is_set():
@@ -688,6 +728,12 @@ class RealTimeLiveSession:
                     for t in tasks:
                         t.cancel()
         finally:
+            try:
+                playback_queue.put_nowait(None)
+            except Exception:
+                pass
+            if playback_thread is not None:
+                playback_thread.join(timeout=1.0)
             if mic_stream is not None:
                 try:
                     mic_stream.stop()

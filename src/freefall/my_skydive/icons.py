@@ -81,6 +81,16 @@ def make_sidebar_badge(key: str, color: str, size: int = 24) -> Image.Image:
         # Clean user silhouette icon
         d.ellipse((c - 2.6 * s, c - 5.2 * s, c + 2.6 * s, c + 0.0 * s), fill=white)
         d.pieslice((c - 5.2 * s, c + 0.6 * s, c + 5.2 * s, c + 10.2 * s), start=180, end=360, fill=white)
+    elif key == "memory":
+        # Clean bookmark / saved-memory ribbon icon
+        pts = [
+            (c - 4.0 * s, c - 5.6 * s),
+            (c + 4.0 * s, c - 5.6 * s),
+            (c + 4.0 * s, c + 5.6 * s),
+            (c, c + 2.2 * s),
+            (c - 4.0 * s, c + 5.6 * s),
+        ]
+        d.polygon(pts, fill=white)
 
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
