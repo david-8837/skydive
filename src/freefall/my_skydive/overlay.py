@@ -133,17 +133,17 @@ class TeachOverlay:
         self.win.withdraw()
 
     def _build_green_cursor(self) -> ImageTk.PhotoImage:
-        """Render a crisp 4x supersampled glowing mint-green AI pointer cursor."""
+        """Render a crisp 4x supersampled mint-green AI pointer cursor (real cursor size, tip at 3,2)."""
         s = 4
-        sz = 44
+        sz = 30
         img = Image.new("RGBA", (sz * s, sz * s), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         # Soft dark drop-shadow arrow for contrast on any wallpaper/app
-        shadow = [(6*s, 5*s), (6*s, 31*s), (13*s, 25*s), (18*s, 35*s), (22*s, 33*s), (17*s, 23*s), (26*s, 22*s)]
+        shadow = [(4*s, 3*s), (4*s, 22*s), (9*s, 18*s), (13*s, 25*s), (16*s, 23.5*s), (12*s, 16.5*s), (19*s, 15.5*s)]
         d.polygon(shadow, fill=(0, 0, 0, 120))
-        # Crisp glossy mint-green arrow pointer with bright white border
-        pts = [(4*s, 3*s), (4*s, 29*s), (11*s, 23*s), (16*s, 33*s), (20*s, 31*s), (15*s, 21*s), (24*s, 20*s)]
-        d.polygon(pts, fill=(16, 185, 129, 255), outline=(255, 255, 255, 255), width=max(2, int(2.2 * s)))
+        # Crisp mint-green arrow pointer with bright white border
+        pts = [(3*s, 2*s), (3*s, 21*s), (8*s, 17*s), (12*s, 24*s), (15*s, 22.5*s), (11*s, 15.5*s), (18*s, 14.5*s)]
+        d.polygon(pts, fill=(16, 185, 129, 255), outline=(255, 255, 255, 255), width=max(2, int(1.8 * s)))
         return ImageTk.PhotoImage(img.resize((sz, sz), Image.Resampling.LANCZOS), master=self.win)
 
     def show_cursor(self, x: float, y: float, label: str = "", auto_hide_ms: int = 2400) -> None:
@@ -159,15 +159,15 @@ class TeachOverlay:
             self._cursor_anim_job = None
 
         sx, sy = self._cursor_pos
-        # Offset by tip position inside sprite (4, 3)
+        # Offset by exact tip position inside sprite (3, 2)
         if self._cursor_item is None:
-            self._cursor_item = self.canvas.create_image(sx - 4, sy - 3, anchor="nw", image=self._cursor_img, tags="agent_cursor")
+            self._cursor_item = self.canvas.create_image(sx - 3, sy - 2, anchor="nw", image=self._cursor_img, tags="agent_cursor")
 
         def _pulse_ripple(cx: float, cy: float, step: int = 0) -> None:
             self.canvas.delete("agent_ripple")
             if step > 8:
                 return
-            r = 8 + step * 3.5
+            r = 5 + step * 3.0
             self.canvas.create_oval(
                 cx - r, cy - r, cx + r, cy + r,
                 outline="#34D399", width=max(1, 3 - step // 4), tags="agent_ripple",
@@ -182,7 +182,7 @@ class TeachOverlay:
             cy = sy + (y - sy) * ease
             self._cursor_pos = (cx, cy)
             if self._cursor_item is not None:
-                self.canvas.coords(self._cursor_item, cx - 4, cy - 3)
+                self.canvas.coords(self._cursor_item, cx - 3, cy - 2)
                 self.canvas.tag_raise(self._cursor_item)
             if step < total:
                 self._cursor_anim_job = self.win.after(12, lambda s=step + 1: _glide(s))

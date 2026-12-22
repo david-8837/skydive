@@ -128,14 +128,13 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
         ),
         ToolSpec(
             name="click_at",
-            description="Move the AI's green cursor and click at (x, y) on the 0-1000 normalized screen grid. Always pass `target` describing the exact button, search bar, or icon so precision grounding can snap to its exact center.",
+            description="Move the AI's green cursor and click directly ON the exact center of the target icon, button, or input field using the 0-1000 normalized screen grid (never above or on the top edge).",
             parameters={
                 "type": "object",
                 "properties": {
                     "x": {"type": "number"},
                     "y": {"type": "number"},
                     "button": {"type": "string", "enum": ["left", "right", "double"]},
-                    "target": {"type": "string", "description": "Exact visual description, e.g. 'Chrome address/search bar at top middle' or 'Thongam David profile icon'"},
                 },
                 "required": ["x", "y"],
             },
@@ -460,7 +459,7 @@ class RealTimeLiveSession:
                 "of the target icon, profile card, or text box using a 0-1000 normalized grid "
                 "(x=0 is left edge, x=500 is middle horizontally, x=1000 is right edge; "
                 "y=0 is top edge, y=500 is middle vertically, y=1000 is bottom edge). "
-                "On Windows Desktop icons, ALWAYS use click_at with button='double' to open them (single click only selects a desktop icon). "
+                "On Windows Desktop icons, ALWAYS use click_at with button='double' and aim directly INSIDE the middle of the icon graphic itself (never above its top edge). "
                 "Only say you clicked something after the tool returns ok=true."
             )
         )
