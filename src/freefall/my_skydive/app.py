@@ -90,11 +90,11 @@ class MySkydiveApp:
         self.root = tk.Tk()
         self.root.title(APP_NAME)
         self.root.configure(bg=CONTENT_BG)
-        w, h = 880, 620
+        w, h = 920, 720
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
-        self.root.minsize(820, 580)
+        self.root.minsize(860, 660)
         _apply_dark_titlebar(self.root)
 
         # Apply custom mint-green cloud-cursor logo as window/taskbar icon
@@ -282,9 +282,9 @@ class MySkydiveApp:
         return box
 
     def _option_cards(self, group_name: str, var: tk.StringVar, options: list[tuple[str, str, str, str]]) -> None:
-        """Visual selectable cards with blue border & checkmark (like Muelle)."""
+        """Visual selectable cards with mint-green border & checkmark (like Muelle)."""
         row = tk.Frame(self.content, bg=CONTENT_BG)
-        row.pack(fill="x", pady=(4, 10))
+        row.pack(fill="x", pady=(4, 8))
         entries: list[tuple[str, tk.Frame, tk.Label]] = []
         self._card_groups[group_name] = entries
 
@@ -297,7 +297,7 @@ class MySkydiveApp:
                     highlightbackground=BLUE if sel else DIVIDER,
                     highlightthickness=2 if sel else 1,
                 )
-                chk.configure(fg=BLUE if sel else CARD_BG)
+                chk.configure(fg=BLUE if sel else CARD_BG, bg=CARD_SELECTED_BG if sel else CARD_BG)
                 for sub in frame.winfo_children():
                     if isinstance(sub, tk.Label) and sub is not chk:
                         sub.configure(bg=CARD_SELECTED_BG if sel else CARD_BG)
@@ -309,23 +309,43 @@ class MySkydiveApp:
                 bg=CARD_SELECTED_BG if sel else CARD_BG,
                 highlightbackground=BLUE if sel else DIVIDER,
                 highlightthickness=2 if sel else 1,
-                padx=14, pady=12, cursor="hand2",
+                padx=12, pady=10, cursor="hand2",
             )
             card.pack(side="left", fill="both", expand=True, padx=4)
 
-            chk = tk.Label(card, text="✔", fg=BLUE if sel else CARD_BG, bg=card.cget("bg"), font=("Segoe UI", 10, "bold"))
+            chk = tk.Label(card, text="✔", fg=BLUE if sel else CARD_BG, bg=card.cget("bg"), font=("Segoe UI", 9, "bold"))
             chk.place(relx=1.0, rely=0.0, anchor="ne", x=4, y=-4)
 
-            ic = tk.Label(card, text=icon, fg=FG, bg=card.cget("bg"), font=("Segoe UI", 20))
-            ic.pack(pady=(2, 4))
+            ic = tk.Label(card, text=icon, fg=FG, bg=card.cget("bg"), font=("Segoe UI", 18))
+            ic.pack(pady=(0, 2))
             tl = tk.Label(card, text=title, fg=FG, bg=card.cget("bg"), font=("Segoe UI", 10, "bold"))
             tl.pack()
             ds = tk.Label(card, text=desc, fg=FG_MUTED, bg=card.cget("bg"), font=("Segoe UI", 8), wraplength=150, justify="center")
-            ds.pack(pady=(2, 0))
+            ds.pack(pady=(1, 0))
 
             entries.append((value, card, chk))
             for w in (card, ic, tl, ds, chk):
                 w.bind("<Button-1>", lambda _e, v=value: select(v))
+
+    def _dark_dropdown(self, parent: tk.Frame, var: tk.StringVar, values: tuple[str, ...], on_change=None) -> tk.OptionMenu:
+        """Sleek dark dropdown menu (avoids bright white native Windows Combobox)."""
+        def _picked(val: str):
+            var.set(val)
+            if on_change:
+                on_change(val)
+
+        om = tk.OptionMenu(parent, var, *values, command=_picked)
+        om.configure(
+            bg=INPUT_BG, fg=FG, activebackground=DIVIDER, activeforeground=FG,
+            highlightthickness=1, highlightbackground=DIVIDER, relief="flat",
+            font=("Segoe UI", 10), anchor="w", cursor="hand2", bd=0,
+        )
+        menu = om["menu"]
+        menu.configure(
+            bg=CARD_BG, fg=FG, activebackground=BLUE, activeforeground="#FFFFFF",
+            borderwidth=0, font=("Segoe UI", 10),
+        )
+        return om
 
     def _setting_row(self, parent: tk.Frame, label: str, make_widget, divider_after: bool = False) -> tk.Widget:
         fr = tk.Frame(parent, bg=CARD_BG, pady=6)
@@ -370,12 +390,14 @@ class MySkydiveApp:
         self._section_title("Model & Speed", "Pick any AI provider and tune how fast it thinks and acts.")
 
         box = self._group_box("AI Provider")
-        cb = self._setting_row(
+        self._setting_row(
             box, "Provider",
-            lambda f: ttk.Combobox(f, textvariable=self.prov_var, values=VALID_PROVIDERS, state="readonly"),
+            lambda f: self._dark_dropdown(
+                f, self.prov_var, VALID_PROVIDERS,
+                on_change=lambda p: self.model_var.set(DEFAULT_MODELS.get(p, "")),
+            ),
             divider_after=True,
         )
-        cb.bind("<<ComboboxSelected>>", lambda _e: self.model_var.set(DEFAULT_MODELS.get(self.prov_var.get(), "")))
         self._setting_row(
             box, "Model name",
             lambda f: tk.Entry(f, textvariable=self.model_var, bg=INPUT_BG, fg=FG, insertbackground=FG, relief="flat", font=("Segoe UI", 10)),
