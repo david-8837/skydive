@@ -312,22 +312,7 @@ class MySkydiveApp:
             dl.bind("<Enter>", lambda _e: _hover_dots(True))
             dl.bind("<Leave>", lambda _e: _hover_dots(False))
 
-        # Brand row directly below the traffic lights
-        brand = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=4)
-        brand.pack(fill="x", pady=(0, 8))
-        brand.bind("<ButtonPress-1>", self._start_drag)
-        brand.bind("<B1-Motion>", self._on_drag)
-        if self._sidebar_logo is not None:
-            logo_lbl = tk.Label(brand, image=self._sidebar_logo, bg=SIDEBAR_BG)
-            logo_lbl.pack(side="left", padx=(0, 8))
-            logo_lbl.bind("<ButtonPress-1>", self._start_drag)
-            logo_lbl.bind("<B1-Motion>", self._on_drag)
-        b_lbl = tk.Label(brand, text=APP_NAME, fg=FG, bg=SIDEBAR_BG, font=("Segoe UI", 11, "bold"))
-        b_lbl.pack(side="left")
-        b_lbl.bind("<ButtonPress-1>", self._start_drag)
-        b_lbl.bind("<B1-Motion>", self._on_drag)
-
-        # Sidebar nav items
+        # Sidebar nav items directly under the traffic lights (clean like Muelle)
         nav_wrap = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=10)
         nav_wrap.pack(fill="x", pady=(4, 0))
 
