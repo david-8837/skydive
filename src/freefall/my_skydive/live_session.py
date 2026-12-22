@@ -317,57 +317,6 @@ class RealTimeLiveSession:
         finally:
             self._running = False
 
-    def _ground_target(self, target_desc: str, fallback_x: float, fallback_y: float) -> tuple[float, float]:
-        """Use a crisp full-res screenshot + Gemini Flash Lite to locate exact (0-1000) center of a target."""
-        if not target_desc or not self._api_key:
-            return fallback_x, fallback_y
-        try:
-            import httpx
-            import re
-
-            frame, _ms = capture_screen_jpeg(max_width=1600, quality=80)
-            b64 = base64.b64encode(frame.jpeg).decode("ascii")
-            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
-            prompt = (
-                f"Locate the EXACT center of this UI element on screen: {target_desc}\n"
-                "Use a 0-1000 normalized coordinate grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom). "
-                "Ignore the small My Skydive floating capsule at the very top center. "
-                'Reply with ONLY valid JSON like: {"x": 500, "y": 120}'
-            )
-            payload = {
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [
-                            {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
-                            {"text": prompt},
-                        ],
-                    }
-                ],
-                "generationConfig": {
-                    "temperature": 0.0,
-                    "maxOutputTokens": 48,
-                    "thinkingConfig": {"thinkingLevel": "minimal"},
-                },
-            }
-            resp = httpx.post(url, headers={"x-goog-api-key": self._api_key}, json=payload, timeout=8.0)
-            resp.raise_for_status()
-            data = resp.json()
-            for cand in data.get("candidates", []):
-                for part in cand.get("content", {}).get("parts", []):
-                    txt = (part.get("text") or "").strip()
-                    if not txt or part.get("thought"):
-                        continue
-                    mx = re.search(r'"x"\s*:\s*(-?\d+(?:\.\d+)?)', txt)
-                    my = re.search(r'"y"\s*:\s*(-?\d+(?:\.\d+)?)', txt)
-                    if mx and my:
-                        gx = max(0.0, min(1000.0, float(mx.group(1))))
-                        gy = max(0.0, min(1000.0, float(my.group(1))))
-                        return gx, gy
-        except Exception:
-            pass
-        return fallback_x, fallback_y
-
     def _execute_tool_call(self, name: str, args: dict) -> dict:
         """Execute a single Gemini Live tool call safely and return a JSON result dict."""
         if self._stop_event.is_set() or self._paused.is_set():
