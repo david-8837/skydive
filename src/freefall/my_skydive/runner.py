@@ -85,6 +85,7 @@ def build_system_prompt(settings: AppSettings) -> str:
     if settings.mode == "show_me":
         base += (
             "\n\nMODE: SHOW ME HOW (Teach mode). "
+            "Use a 0-1000 normalized coordinate grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom). "
             "You MUST ONLY guide the user visually by outputting overlay draw lines and a brief explanation. "
             "NEVER ask to click, type, send, or delete anything directly. "
             "Allowed draw commands (one per line):\n"

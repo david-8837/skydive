@@ -89,11 +89,11 @@ class TeachOverlay:
         self.win.attributes("-transparentcolor", TRANSPARENT_KEY)
         self.win.configure(bg=TRANSPARENT_KEY)
 
-        w = self.win.winfo_screenwidth()
-        h = self.win.winfo_screenheight()
-        self.win.geometry(f"{w}x{h}+0+0")
+        self.screen_w = self.win.winfo_screenwidth()
+        self.screen_h = self.win.winfo_screenheight()
+        self.win.geometry(f"{self.screen_w}x{self.screen_h}+0+0")
 
-        self.canvas = tk.Canvas(self.win, width=w, height=h, bg=TRANSPARENT_KEY, highlightthickness=0)
+        self.canvas = tk.Canvas(self.win, width=self.screen_w, height=self.screen_h, bg=TRANSPARENT_KEY, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.win.update_idletasks()
         self._make_click_through()
@@ -157,7 +157,14 @@ class TeachOverlay:
         if not self.ops:
             self.win.withdraw()
 
-    def apply(self, ops: Sequence[DrawOp], note_color: str | None = None) -> int:
+    def _to_px(self, x: float, y: float, normalized: bool) -> tuple[float, float]:
+        if not normalized:
+            return x, y
+        px = (max(0.0, min(1000.0, x)) / 1000.0) * max(1, self.screen_w - 1)
+        py = (max(0.0, min(1000.0, y)) / 1000.0) * max(1, self.screen_h - 1)
+        return px, py
+
+    def apply(self, ops: Sequence[DrawOp], note_color: str | None = None, *, normalized: bool = True) -> int:
         if note_color:
             self.set_note_color(note_color)
         drawn = 0
@@ -170,38 +177,55 @@ class TeachOverlay:
             c = self.note_color
             if op.kind == "arrow" and len(op.args) == 4:
                 x1, y1, x2, y2 = op.args
+                if normalized:
+                    # For point() which added +70/-70 around a target, clamp inside 0-1000
+                    x1, y1 = self._to_px(x1, y1, True)
+                    x2, y2 = self._to_px(x2, y2, True)
+                    # If target is near the very top edge, point up from below instead of off-screen
+                    if y2 < 45 and y1 < y2:
+                        y1 = min(self.screen_h - 20, y2 + 90)
                 self.canvas.create_line(x1, y1, x2, y2, fill=c, width=4, arrow=tk.LAST, arrowshape=(16, 20, 7))
                 if op.text:
-                    self._draw_label(x1, y1 - 18, op.text, c)
+                    label_y = y1 + 8 if y1 < 36 else y1 - 28
+                    self._draw_label(x1, label_y, op.text, c)
                 self.ops.append(op)
                 drawn += 1
             elif op.kind == "circle" and len(op.args) == 3:
                 x, y, r = op.args
-                self.canvas.create_oval(x - r, y - r, x + r, y + r, outline=c, width=4)
+                px, py = self._to_px(x, y, normalized)
+                pr = (r / 1000.0) * min(self.screen_w, self.screen_h) if normalized else r
+                pr = max(12.0, pr)
+                self.canvas.create_oval(px - pr, py - pr, px + pr, py + pr, outline=c, width=4)
                 self.ops.append(op)
                 drawn += 1
             elif op.kind == "box" and len(op.args) == 4:
                 x, y, w, h = op.args
-                self.canvas.create_rectangle(x, y, x + w, y + h, outline=c, width=4)
+                px, py = self._to_px(x, y, normalized)
+                pw = (w / 1000.0) * self.screen_w if normalized else w
+                ph = (h / 1000.0) * self.screen_h if normalized else h
+                self.canvas.create_rectangle(px, py, px + pw, py + ph, outline=c, width=4)
                 self.ops.append(op)
                 drawn += 1
             elif op.kind == "note" and len(op.args) == 2 and op.text:
                 x, y = op.args
-                self._draw_label(x, y, op.text, c)
+                px, py = self._to_px(x, y, normalized)
+                self._draw_label(px, py, op.text, c)
                 self.ops.append(op)
                 drawn += 1
         return drawn
 
     def _draw_label(self, x: float, y: float, text: str, color: str) -> None:
+        lx = max(12.0, min(self.screen_w - 220.0, x))
+        ly = max(12.0, min(self.screen_h - 48.0, y))
         tid = self.canvas.create_text(
-            x, y, text=text, fill=color, font=("Segoe UI", 12, "bold"), anchor="nw"
+            lx, ly, text=text, fill=color, font=("Segoe UI", 12, "bold"), anchor="nw"
         )
         bbox = self.canvas.bbox(tid)
         if bbox:
-            pad = 4
+            pad = 6
             rect = self.canvas.create_rectangle(
                 bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad,
-                fill="#111827", outline=color, width=2,
+                fill="#0B1120", outline=color, width=2,
             )
             self.canvas.tag_lower(rect, tid)
 
