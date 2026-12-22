@@ -32,7 +32,7 @@ from .memory import add_memory, build_memories_block, remove_memory
 from .overlay import DrawOp
 from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
-from .uia_helper import find_element_center
+from .uia_helper import find_element_center, stop_uia, warm_up_uia
 
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
@@ -170,13 +170,14 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
         ),
         ToolSpec(
             name="click_at",
-            description="Move the AI's green cursor and click directly ON the exact center of the target icon, button, or input field using the 0-1000 normalized screen grid (never above or on the top edge).",
+            description="Move the AI's green cursor and click directly ON the exact center of the target icon, button, or input field using the 0-1000 normalized screen grid (never above or on the top edge). Pass `target` (short exact label like 'Search', 'Address and search bar', 'Back', 'Sign in') so fast Windows UI Automation can lock onto the exact pixel center.",
             parameters={
                 "type": "object",
                 "properties": {
                     "x": {"type": "number"},
                     "y": {"type": "number"},
                     "button": {"type": "string", "enum": ["left", "right", "double"]},
+                    "target": {"type": "string", "description": "Short exact button/field name if visible"},
                 },
                 "required": ["x", "y"],
             },
@@ -274,6 +275,7 @@ class RealTimeLiveSession:
         self._stop_event.clear()
         self._paused.clear()
         self._running = True
+        warm_up_uia()  # start persistent UIA worker once in background
         self._thread = threading.Thread(target=self._thread_main, daemon=True)
         self._thread.start()
 
@@ -301,6 +303,7 @@ class RealTimeLiveSession:
     def stop(self) -> None:
         self._stop_event.set()
         self._running = False
+        stop_uia()
         if self._thread:
             self._thread.join(timeout=2.0)
             self._thread = None
@@ -432,11 +435,15 @@ class RealTimeLiveSession:
 
         ops: list[ActionOp] = []
         if name == "click_at":
-            # Execute immediately using Gemini Live's own coordinates (0 ms extra latency!).
-            # (Removed per-click PowerShell UIA cold-start + second HTTPS round-trip that added 3-6 s lag
-            # and occasionally matched the wrong element by substring.)
             x = float(args.get("x", 500))
             y = float(args.get("y", 500))
+            target_desc = str(args.get("target", "")).strip()
+            # Fast persistent UIA worker (0 ms cold start once warmed up, password-safe).
+            # Falls straight through to Gemini's (x, y) if not found or still warming up.
+            if target_desc:
+                uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
+                if uia_hit is not None:
+                    x, y, _matched = uia_hit
             btn = str(args.get("button", "left")).lower()
             kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
             ops.append(ActionOp(kind=kind, x=x, y=y))
