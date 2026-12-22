@@ -361,14 +361,16 @@ class MySkydiveApp:
         self._bind_drag(self.sidebar)
         self._bind_drag(spacer)
 
-        credit_card = tk.Frame(
-            self.sidebar, bg=CARD_BG, highlightbackground=DIVIDER, highlightthickness=1,
-            padx=10, pady=8, cursor="hand2"
+        # Bottom sidebar rounded credit card (like Muelle)
+        credit_cv = tk.Canvas(self.sidebar, width=191, height=48, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
+        credit_cv.pack(padx=12, pady=(0, 8))
+        self._credit_bg_img = ImageTk.PhotoImage(
+            _round_rect_img(191, 48, 11, CARD_BG, DIVIDER, 1, SIDEBAR_BG), master=self.root
         )
-        credit_card.pack(fill="x", padx=12, pady=(0, 8))
-        tk.Label(credit_card, text="★  Powered by Freefall", fg=FG, bg=CARD_BG, font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
-        tk.Label(credit_card, text="Open-source • MIT License", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 7), anchor="w").pack(fill="x")
-        credit_card.bind("<Button-1>", lambda _e: self.show_tab("about"))
+        credit_cv.create_image(0, 0, anchor="nw", image=self._credit_bg_img)
+        credit_cv.create_text(14, 17, text="★  Powered by Freefall", fill=FG, font=("Segoe UI", 8, "bold"), anchor="w")
+        credit_cv.create_text(14, 33, text="Open-source • MIT License", fill=FG_MUTED, font=("Segoe UI", 7), anchor="w")
+        credit_cv.bind("<Button-1>", lambda _e: self.show_tab("about"))
 
         ver_row = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=8)
         ver_row.pack(fill="x")
@@ -401,18 +403,28 @@ class MySkydiveApp:
         status_lbl.pack(side="left")
         self._bind_drag(status_lbl)
 
-        self.start_btn = tk.Button(
-            footer, text="▶  Start My Skydive", command=self.toggle_session,
-            bg=BLUE, fg="#FFFFFF", activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
-            relief="flat", padx=20, pady=7, font=("Segoe UI", 10, "bold"), cursor="hand2"
+        # Rounded Start/End pill button
+        self._start_btn_img_on = ImageTk.PhotoImage(
+            _round_rect_img(190, 38, 10, BLUE, None, 0, SIDEBAR_BG), master=self.root
         )
+        self._start_btn_img_end = ImageTk.PhotoImage(
+            _round_rect_img(190, 38, 10, "#FF453A", None, 0, SIDEBAR_BG), master=self.root
+        )
+        self.start_btn = tk.Canvas(footer, width=190, height=38, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
         self.start_btn.pack(side="right", padx=(8, 0))
+        self._start_btn_bg = self.start_btn.create_image(0, 0, anchor="nw", image=self._start_btn_img_on)
+        self._start_btn_txt = self.start_btn.create_text(95, 19, text="▶  Start My Skydive", fill="#FFFFFF", font=("Segoe UI", 10, "bold"))
+        self.start_btn.bind("<Button-1>", lambda _e: self.toggle_session())
 
-        tk.Button(
-            footer, text="Save", command=self.save_from_form,
-            bg=INPUT_BG, fg=FG, activebackground=DIVIDER, activeforeground=FG,
-            relief="flat", padx=16, pady=7, font=("Segoe UI", 9, "bold"), cursor="hand2"
-        ).pack(side="right")
+        # Rounded Save pill button
+        self._save_btn_img = ImageTk.PhotoImage(
+            _round_rect_img(78, 38, 10, INPUT_BG, DIVIDER, 1, SIDEBAR_BG), master=self.root
+        )
+        save_cv = tk.Canvas(footer, width=78, height=38, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
+        save_cv.pack(side="right")
+        save_cv.create_image(0, 0, anchor="nw", image=self._save_btn_img)
+        save_cv.create_text(39, 19, text="Save", fill=FG, font=("Segoe UI", 9, "bold"))
+        save_cv.bind("<Button-1>", lambda _e: self.save_from_form())
 
     def _refresh_nav_styles(self) -> None:
         for key, (cv, bg_id, tid) in self._nav_canvases.items():
@@ -458,11 +470,33 @@ class MySkydiveApp:
             tk.Frame(self.content, bg=CONTENT_BG, height=12).pack()
 
     def _group_box(self, label: str = "") -> tk.Frame:
+        """Smooth rounded container card using 4x anti-aliased PIL background."""
         if label:
             tk.Label(self.content, text=label, fg=FG_MUTED, bg=CONTENT_BG, font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", pady=(10, 5))
-        box = tk.Frame(self.content, bg=CARD_BG, highlightbackground=DIVIDER, highlightthickness=1, padx=14, pady=10)
-        box.pack(fill="x", pady=(0, 8))
-        return box
+        cv = tk.Canvas(self.content, bg=CONTENT_BG, highlightthickness=0, height=56)
+        cv.pack(fill="x", pady=(0, 8))
+        inner = tk.Frame(cv, bg=CARD_BG, padx=14, pady=10)
+        win_id = cv.create_window(0, 0, anchor="nw", window=inner)
+        bg_id = cv.create_image(0, 0, anchor="nw")
+        cv.tag_lower(bg_id)
+        holder: list = [None]
+
+        def _relayout(_e=None):
+            w = max(80, cv.winfo_width())
+            h = max(40, inner.winfo_reqheight() + 4)
+            cv.configure(height=h)
+            cv.itemconfigure(win_id, width=w - 4)
+            cv.coords(win_id, 2, 2)
+            photo = ImageTk.PhotoImage(
+                _round_rect_img(w, h, 12, CARD_BG, DIVIDER, 1, CONTENT_BG),
+                master=self.root,
+            )
+            holder[0] = photo
+            cv.itemconfigure(bg_id, image=photo)
+
+        inner.bind("<Configure>", _relayout)
+        cv.bind("<Configure>", _relayout)
+        return inner
 
     def _option_cards(self, group_name: str, var: tk.StringVar, options: list[tuple[str, str, str, str]]) -> None:
         """Smooth anti-aliased rounded selectable cards with circular mint checkmark (like Muelle)."""
@@ -778,13 +812,11 @@ class MySkydiveApp:
 
     def _refresh_start_button(self) -> None:
         if self._active:
-            self.start_btn.configure(
-                text="■  End My Skydive", bg="#FF453A", activebackground="#D70015"
-            )
+            self.start_btn.itemconfigure(self._start_btn_bg, image=self._start_btn_img_end)
+            self.start_btn.itemconfigure(self._start_btn_txt, text="■  End My Skydive")
         else:
-            self.start_btn.configure(
-                text="▶  Start My Skydive", bg=BLUE, activebackground=BLUE_HOVER
-            )
+            self.start_btn.itemconfigure(self._start_btn_bg, image=self._start_btn_img_on)
+            self.start_btn.itemconfigure(self._start_btn_txt, text="▶  Start My Skydive")
 
     def toggle_session(self) -> None:
         if self._active:
