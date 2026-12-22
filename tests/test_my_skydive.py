@@ -205,3 +205,12 @@ def test_dangerous_combo_respects_confirmation():
     )
     assert count == 0
     assert "Cancelled" in msg
+
+
+def test_win32_input_struct_size():
+    import ctypes
+    import sys
+    from freefall.my_skydive.executor import _INPUT
+
+    if sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert ctypes.sizeof(_INPUT) == 40

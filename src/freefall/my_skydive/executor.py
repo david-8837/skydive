@@ -187,18 +187,31 @@ def _win32_press_combo(combo: str) -> None:
         time.sleep(0.015)
 
 
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_long),
+        ("dy", ctypes.c_long),
+        ("mouseData", ctypes.c_ulong),
+        ("dwFlags", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
 class _KEYBDINPUT(ctypes.Structure):
     _fields_ = [
         ("wVk", ctypes.c_ushort),
         ("wScan", ctypes.c_ushort),
         ("dwFlags", ctypes.c_ulong),
         ("time", ctypes.c_ulong),
-        ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+        ("dwExtraInfo", ctypes.c_size_t),
     ]
 
 
 class _INPUT_UNION(ctypes.Union):
-    _fields_ = [("ki", _KEYBDINPUT)]
+    # Must include _MOUSEINPUT so sizeof(INPUT) == 40 on 64-bit Windows;
+    # otherwise SendInput silently rejects every keystroke with return code 0.
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT)]
 
 
 class _INPUT(ctypes.Structure):
@@ -210,7 +223,7 @@ def _win32_type_text(text: str, *, is_stopped: Callable[[], bool], char_delay_s:
     if sys.platform != "win32":
         return True
     user32 = ctypes.windll.user32
-    extra = ctypes.c_ulong(0)
+    sz = ctypes.sizeof(_INPUT)
     for ch in text:
         if is_stopped():
             return False
@@ -223,10 +236,23 @@ def _win32_type_text(text: str, *, is_stopped: Callable[[], bool], char_delay_s:
             time.sleep(char_delay_s)
             continue
         code = ord(ch)
-        down = _INPUT(type=INPUT_KEYBOARD, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, ctypes.pointer(extra))))
-        up = _INPUT(type=INPUT_KEYBOARD, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, ctypes.pointer(extra))))
-        user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(_INPUT))
-        user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(_INPUT))
+        down = _INPUT(type=INPUT_KEYBOARD, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, 0)))
+        up = _INPUT(type=INPUT_KEYBOARD, union=_INPUT_UNION(ki=_KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
+        sent_down = user32.SendInput(1, ctypes.byref(down), sz)
+        sent_up = user32.SendInput(1, ctypes.byref(up), sz)
+        if sent_down == 0 or sent_up == 0:
+            # Safe fallback for any character rejected by SendInput
+            if 32 <= code <= 126:
+                vk = user32.VkKeyScanW(code)
+                if vk != -1:
+                    vk_code = vk & 0xFF
+                    shift = bool(vk & 0x0100)
+                    if shift:
+                        user32.keybd_event(0x10, 0, 0, 0)
+                    user32.keybd_event(vk_code, 0, 0, 0)
+                    user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
+                    if shift:
+                        user32.keybd_event(0x10, 0, KEYEVENTF_KEYUP, 0)
         time.sleep(char_delay_s)
     return True
 
@@ -289,6 +315,7 @@ def execute_actions(
                     _win32_move(sx, sy)
                 elif op.kind == "click":
                     _win32_click(sx, sy)
+                    time.sleep(0.15)  # let target window receive focus before typing
                 elif op.kind == "double":
                     _win32_click(sx, sy, double=True)
                 elif op.kind == "right":
