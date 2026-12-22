@@ -541,11 +541,37 @@ class MySkydiveApp:
         self.island.show()
         self._active = True
 
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+
+        def ask_confirm(prompt_text: str) -> bool:
+            import threading
+            ev = threading.Event()
+            ans = [False]
+            def show():
+                try:
+                    ans[0] = messagebox.askyesno(
+                        f"{APP_NAME} — Confirm Action",
+                        prompt_text,
+                        default="no",
+                        parent=self.island.win,
+                    )
+                finally:
+                    ev.set()
+            self.root.after(0, show)
+            ev.wait(timeout=120.0)
+            return ans[0]
+
         self._live = RealTimeLiveSession(
             self.settings,
             on_status=lambda s: self.root.after(0, lambda st=s: self.island.set_status(st)),
             on_reply=lambda t: self.root.after(0, lambda tx=t: self.island.show_reply(tx)),
             on_error=lambda e: self.root.after(0, lambda err=e: (self.island.set_status("Error"), self.island.show_reply(err, auto_hide_ms=10000))),
+            on_cursor=lambda cx, cy, kind: self.root.after(0, lambda x=cx, y=cy, k=kind: self.overlay.show_cursor(x, y, k)),
+            on_draw=lambda ops: self.root.after(0, lambda o=ops: self.overlay.apply(o, note_color=self.settings.note_text_color, normalized=True)),
+            on_clear_marks=lambda: self.root.after(0, self.overlay.clear),
+            confirm_fn=ask_confirm,
+            screen_size=(sw, sh),
         )
         self._live.start()
 

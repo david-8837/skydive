@@ -19,6 +19,7 @@ from typing import Callable
 import certifi
 from websockets.asyncio.client import connect
 
+from ..providers.base import ToolSpec
 from ..providers.gemini_live import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
@@ -26,12 +27,127 @@ from ..providers.gemini_live import (
     build_setup_message,
     build_ws_url,
 )
-from .runner import build_system_prompt, capture_screen_jpeg
+from .executor import ActionOp, execute_actions, norm_to_screen
+from .overlay import DrawOp
+from .runner import capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
 
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
-FRAME_INTERVAL_S = 2.5
+FRAME_INTERVAL_S = 2.0
+
+# Known friendly Windows app aliases for safe open_app()
+_APP_ALIASES: dict[str, str] = {
+    "notepad": "notepad.exe",
+    "calculator": "calc.exe",
+    "calc": "calc.exe",
+    "paint": "mspaint.exe",
+    "explorer": "explorer.exe",
+    "file explorer": "explorer.exe",
+    "files": "explorer.exe",
+    "settings": "ms-settings:",
+    "task manager": "taskmgr.exe",
+    "cmd": "cmd.exe",
+    "terminal": "wt.exe",
+    "powershell": "powershell.exe",
+    "chrome": "chrome",
+    "google chrome": "chrome",
+    "edge": "msedge",
+    "microsoft edge": "msedge",
+    "brave": "brave",
+    "firefox": "firefox",
+    "word": "winword",
+    "excel": "excel",
+    "powerpoint": "powerpnt",
+    "vscode": "code",
+    "vs code": "code",
+    "spotify": "spotify",
+}
+
+
+def build_live_tools(mode: str) -> list[ToolSpec]:
+    """Tool declarations exposed to Gemini Live. Show-me mode gets draw tools ONLY."""
+    draw_tools = [
+        ToolSpec(
+            name="draw_mark",
+            description="Draw a visual guide mark on the transparent screen overlay using 0-1000 coordinates.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["arrow", "circle", "box", "note"]},
+                    "x": {"type": "number", "description": "0-1000 X coordinate"},
+                    "y": {"type": "number", "description": "0-1000 Y coordinate"},
+                    "w": {"type": "number", "description": "radius (for circle) or width (for box) in 0-1000"},
+                    "h": {"type": "number", "description": "height (for box) in 0-1000"},
+                    "label": {"type": "string", "description": "Short text label or note"},
+                },
+                "required": ["kind", "x", "y"],
+            },
+        ),
+        ToolSpec(
+            name="clear_marks",
+            description="Erase all drawn marks on the screen overlay.",
+            parameters={"type": "object", "properties": {}},
+        ),
+    ]
+    if mode == "show_me":
+        return draw_tools
+
+    return draw_tools + [
+        ToolSpec(
+            name="open_app",
+            description="Open a Windows application by name (e.g. 'notepad', 'calculator', 'chrome', 'brave', 'settings', 'explorer').",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+            },
+        ),
+        ToolSpec(
+            name="click_at",
+            description="Move the cursor and click at (x, y) on the 0-1000 normalized screen grid.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "button": {"type": "string", "enum": ["left", "right", "double"]},
+                },
+                "required": ["x", "y"],
+            },
+        ),
+        ToolSpec(
+            name="type_text",
+            description="Type text into the currently focused window/field.",
+            parameters={
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+            },
+        ),
+        ToolSpec(
+            name="press_key",
+            description="Press a keyboard key or combo (e.g. 'enter', 'tab', 'ctrl+l', 'ctrl+c', 'ctrl+v', 'win', 'alt+tab').",
+            parameters={
+                "type": "object",
+                "properties": {"combo": {"type": "string"}},
+                "required": ["combo"],
+            },
+        ),
+        ToolSpec(
+            name="scroll_screen",
+            description="Scroll the screen up or down at (x, y) on the 0-1000 grid.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "direction": {"type": "string", "enum": ["up", "down"]},
+                },
+                "required": ["direction"],
+            },
+        ),
+    ]
 
 
 class RealTimeLiveSession:
@@ -45,6 +161,11 @@ class RealTimeLiveSession:
         on_reply: Callable[[str], None],
         on_error: Callable[[str], None],
         on_turn_text: Callable[[str], None] | None = None,
+        on_cursor: Callable[[int, int, str], None] | None = None,
+        on_draw: Callable[[list[DrawOp]], None] | None = None,
+        on_clear_marks: Callable[[], None] | None = None,
+        confirm_fn: Callable[[str], bool] | None = None,
+        screen_size: tuple[int, int] = (1920, 1080),
         api_key: str | None = None,
         model: str = DEFAULT_MODEL,
     ):
@@ -53,6 +174,11 @@ class RealTimeLiveSession:
         self.on_reply = on_reply
         self.on_error = on_error
         self.on_turn_text = on_turn_text
+        self.on_cursor = on_cursor
+        self.on_draw = on_draw
+        self.on_clear_marks = on_clear_marks
+        self.confirm_fn = confirm_fn
+        self.screen_w, self.screen_h = screen_size
         self._api_key = api_key or get_api_key("gemini") or ""
         self.model = model
         self._stop_event = threading.Event()
@@ -119,6 +245,89 @@ class RealTimeLiveSession:
         finally:
             self._running = False
 
+    def _execute_tool_call(self, name: str, args: dict) -> dict:
+        """Execute a single Gemini Live tool call safely and return a JSON result dict."""
+        if self._stop_event.is_set() or self._paused.is_set():
+            return {"ok": False, "error": "Stopped or paused by user."}
+
+        # Hard code-level guard: Show-me mode can ONLY draw or clear marks!
+        if self.settings.mode == "show_me" and name not in ("draw_mark", "clear_marks"):
+            return {"ok": False, "error": "Blocked: Show me how mode is draw-only."}
+
+        if name == "clear_marks":
+            if self.on_clear_marks:
+                self.on_clear_marks()
+            return {"ok": True, "result": "Cleared all marks."}
+
+        if name == "draw_mark":
+            kind = str(args.get("kind", "circle")).lower()
+            x = float(args.get("x", 500))
+            y = float(args.get("y", 500))
+            w = float(args.get("w", 40))
+            h = float(args.get("h", 40))
+            label = str(args.get("label", ""))
+            if kind == "arrow":
+                op = DrawOp(kind="arrow", args=(x + 70, max(10, y - 70), x, y), text=label)
+            elif kind == "box":
+                op = DrawOp(kind="box", args=(x, y, w, h), text=label)
+            elif kind == "note":
+                op = DrawOp(kind="note", args=(x, y), text=label or "Look here")
+            else:
+                op = DrawOp(kind="circle", args=(x, y, max(12.0, w)))
+            if self.on_draw:
+                self.on_draw([op])
+            return {"ok": True, "result": f"Drew {kind} at ({x:.0f}, {y:.0f})."}
+
+        if name == "open_app":
+            raw_name = str(args.get("name", "")).strip()
+            if not raw_name:
+                return {"ok": False, "error": "Empty app name."}
+            low = raw_name.lower()
+            target = _APP_ALIASES.get(low, raw_name)
+            try:
+                import os
+                os.startfile(target)  # safe Win32 shell open
+                time.sleep(0.9)  # let the app appear before follow-up click/type
+                return {"ok": True, "result": f"Opened {raw_name}."}
+            except Exception as exc:
+                return {"ok": False, "error": f"Could not open '{raw_name}': {exc}"}
+
+        ops: list[ActionOp] = []
+        if name == "click_at":
+            x = float(args.get("x", 500))
+            y = float(args.get("y", 500))
+            btn = str(args.get("button", "left")).lower()
+            kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
+            ops.append(ActionOp(kind=kind, x=x, y=y))
+        elif name == "type_text":
+            txt = str(args.get("text", ""))
+            reason = requires_confirmation(txt)
+            if reason and self.confirm_fn and not self.confirm_fn(f"{reason}\n\nText: {txt[:60]}"):
+                return {"ok": False, "error": "Cancelled by user."}
+            ops.append(ActionOp(kind="type", text=txt))
+        elif name == "press_key":
+            combo = str(args.get("combo", "")).strip().lower()
+            ops.append(ActionOp(kind="press", text=combo))
+        elif name == "scroll_screen":
+            x = float(args.get("x", 500))
+            y = float(args.get("y", 500))
+            direction = str(args.get("direction", "down")).lower()
+            dy = 360 if direction == "up" else -360
+            ops.append(ActionOp(kind="scroll", x=x, y=y, amount=dy))
+        else:
+            return {"ok": False, "error": f"Unknown tool: {name}"}
+
+        count, msg, _ = execute_actions(
+            ops,
+            screen_w=self.screen_w,
+            screen_h=self.screen_h,
+            action_delay_s=self.settings.action_delay_s(),
+            is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
+            on_cursor=self.on_cursor,
+            confirm_fn=self.confirm_fn,
+        )
+        return {"ok": count > 0, "result": msg or f"Ran {name} ({count} step)."}
+
     async def _run(self) -> None:
         self._loop = asyncio.get_running_loop()
         self._pending_text = asyncio.Queue()
@@ -137,13 +346,28 @@ class RealTimeLiveSession:
             enable_context_compression=True,
             enable_session_resumption=True,
         )
+        tools = build_live_tools(self.settings.mode)
+        mode_guidance = (
+            "You are in SHOW ME HOW (Teach) mode. ONLY use draw_mark and clear_marks. NEVER open apps, click, or type."
+            if self.settings.mode == "show_me"
+            else (
+                "You are in DO IT FOR ME mode and you HAVE REAL HANDS via your tools! "
+                "When the user asks you to open an app, click, type, press keys, or scroll, "
+                "ALWAYS call the matching tool (open_app, click_at, type_text, press_key, scroll_screen) "
+                "immediately while giving a short friendly spoken update. "
+                "To type inside Notepad or an app: first open_app, wait a moment, then click_at the center, then type_text. "
+                "Coordinates use a 0-1000 normalized grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom)."
+            )
+        )
         setup_msg = build_setup_message(
             self.model,
             cfg,
+            tools=tools,
             system_instruction=(
-                "You are My Skydive, a warm, fast, helpful real-time voice desktop assistant. "
-                "The user sees your live screen and hears your voice in real time. "
-                "Answer naturally in 1-2 short plain sentences. Never output code commands like 'done' unless asked."
+                "You are My Skydive, a warm, fast, helpful real-time Windows voice desktop agent. "
+                "Always reply in English unless the user asks for another language. "
+                "Keep spoken replies short (1-2 sentences). "
+                + mode_guidance
                 + (
                     f"\n\nUser custom instructions:\n{self.settings.custom_instructions.strip()}"
                     if self.settings.custom_instructions.strip()
@@ -274,6 +498,22 @@ class RealTimeLiveSession:
                         if isinstance(raw, (bytes, bytearray)):
                             raw = raw.decode("utf-8")
                         data = json.loads(raw)
+
+                        # Handle real-time tool calls (open_app, click_at, type_text, etc.)
+                        tc = data.get("toolCall")
+                        if tc and isinstance(tc, dict):
+                            responses = []
+                            for call in tc.get("functionCalls") or []:
+                                call_id = call.get("id", "")
+                                fname = call.get("name", "")
+                                fargs = call.get("args") or {}
+                                self.on_status(f"Doing: {fname}")
+                                result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
+                                responses.append({"id": call_id, "name": fname, "response": result})
+                            if responses:
+                                await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
+                            continue
+
                         sc = data.get("serverContent")
                         if not sc:
                             continue

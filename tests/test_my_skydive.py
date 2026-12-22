@@ -240,3 +240,25 @@ def test_wav_peak_level_detects_silence():
     assert wav_peak_level(silent_wav) < SILENCE_PEAK_THRESHOLD
     # Must return empty immediately without calling Gemini
     assert transcribe_with_gemini(silent_wav, "fake-key") == ""
+
+
+def test_live_tools_respect_mode_and_safety():
+    from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
+
+    show_names = {t.name for t in build_live_tools("show_me")}
+    assert show_names == {"draw_mark", "clear_marks"}
+
+    do_names = {t.name for t in build_live_tools("do_it")}
+    assert {"open_app", "click_at", "type_text", "press_key", "scroll_screen", "draw_mark", "clear_marks"}.issubset(do_names)
+
+    # Hard code-level block: show_me mode refuses open_app / click_at / type_text
+    sess = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    res = sess._execute_tool_call("open_app", {"name": "notepad"})
+    assert res["ok"] is False
+    assert "draw-only" in res["error"]
