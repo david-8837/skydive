@@ -21,7 +21,7 @@ import tkinter as tk
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 TRANS_KEY = "#020304"
 LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
@@ -75,6 +75,73 @@ def _render_capsule_png(width: int, height: int, *, paused: bool = False) -> Ima
     return img.resize((width, height), Image.Resampling.LANCZOS)
 
 
+def _render_reply_pill(text: str, max_width: int = 360) -> tuple[Image.Image, int, int]:
+    """Render a crisp 4x supersampled black rounded pill bubble with wrapped white text."""
+    scale = 3
+    try:
+        font = ImageFont.truetype("segoeuib.ttf", 13 * scale)
+    except Exception:
+        try:
+            font = ImageFont.truetype("arialbd.ttf", 13 * scale)
+        except Exception:
+            font = ImageFont.load_default()
+
+    # Simple word wrap measured against max_width
+    dummy = Image.new("RGBA", (10, 10))
+    dd = ImageDraw.Draw(dummy)
+    pad_x = 18 * scale
+    pad_y = 9 * scale
+    max_text_w = (max_width * scale) - 2 * pad_x
+
+    words = (text or "").split()
+    lines: list[str] = []
+    cur = ""
+    for word in words:
+        trial = f"{cur} {word}".strip()
+        bbox = dd.textbbox((0, 0), trial, font=font)
+        if bbox[2] - bbox[0] <= max_text_w or not cur:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    if not lines:
+        lines = [""]
+    lines = lines[:3]  # keep pill compact
+
+    line_sizes = [dd.textbbox((0, 0), ln, font=font) for ln in lines]
+    text_w = max((b[2] - b[0]) for b in line_sizes)
+    line_h = max(18 * scale, max((b[3] - b[1]) for b in line_sizes) + 6 * scale)
+    text_h = line_h * len(lines)
+
+    W = max(84 * scale, text_w + 2 * pad_x)
+    H = text_h + 2 * pad_y - 4 * scale
+    radius = H // 2 if len(lines) == 1 else min(22 * scale, H // 2)
+
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(
+        (2, 2, W - 3, H - 3),
+        radius=radius,
+        fill=(10, 12, 14, 245),
+        outline=(52, 211, 153, 70),  # subtle mint-green hairline glow
+        width=scale,
+    )
+
+    y_cursor = (H - text_h) // 2 + 2 * scale
+    for ln, b in zip(lines, line_sizes):
+        lw = b[2] - b[0]
+        lx = (W - lw) // 2 - b[0]
+        ly = y_cursor - b[1]
+        d.text((lx, ly), ln, font=font, fill=(255, 255, 255, 255))
+        y_cursor += line_h
+
+    out_w = max(1, W // scale)
+    out_h = max(1, H // scale)
+    return img.resize((out_w, out_h), Image.Resampling.LANCZOS), out_w, out_h
+
+
 class DynamicIsland:
     """Ultra-clean capsule Dynamic Island with overlapping logo, circular Stop, and reply bubble."""
 
@@ -99,8 +166,8 @@ class DynamicIsland:
         self.win.attributes("-transparentcolor", TRANS_KEY)
         self.win.configure(bg=TRANS_KEY)
 
-        self._w = 400
-        self._h = 205
+        self._w = 420
+        self._h = 220
         sw = self.win.winfo_screenwidth()
         x = max(0, (sw - self._w) // 2)
         self.win.geometry(f"{self._w}x{self._h}+{x}+18")
@@ -117,6 +184,11 @@ class DynamicIsland:
         self._pulse_phase = 0.0
         self._anim_job = None
         self._bubble_hide_job = None
+        self._bubble_anim_job = None
+        self._bubble_img = None
+        self._bubble_item = None
+        self._bubble_text = ""
+        self._bubble_y_offset = 0.0
         self._input_visible = False
 
         self.canvas = tk.Canvas(self.win, width=self._w, height=self._h, bg=TRANS_KEY, highlightthickness=0)
@@ -252,12 +324,46 @@ class DynamicIsland:
         self.canvas.itemconfigure(self._pill_item, image=self._pill_img_paused if self._paused else self._pill_img_active)
         self.canvas.itemconfigure(self._status_item, text=display)
 
+    def _animate_bubble_in(self, step: int = 0) -> None:
+        if not self._bubble_item:
+            return
+        total = 8
+        t = min(1.0, step / total)
+        # Smooth cubic ease-out slide up (starts 14px lower, glides smoothly into place)
+        ease = 1.0 - (1.0 - t) ** 3
+        target_y = self._pill_y + 52
+        cur_y = target_y + (1.0 - ease) * 14.0
+        self.canvas.coords(self._bubble_item, self.cx, cur_y)
+        if step < total:
+            self._bubble_anim_job = self.win.after(18, lambda s=step + 1: self._animate_bubble_in(s))
+        else:
+            self._bubble_anim_job = None
+
     def show_reply(self, text: str, auto_hide_ms: int = 8000) -> None:
         clean = (text or "").strip()
         if not clean:
             return
-        self.bubble.configure(text=clean[:180])
-        self.bubble.place(x=self.cx, y=self._pill_y + 32, anchor="n")
+        first_show = self._bubble_item is None
+        self._bubble_text = clean[:180]
+        pil_img, _bw, _bh = _render_reply_pill(self._bubble_text, max_width=380)
+        self._bubble_img = ImageTk.PhotoImage(pil_img, master=self.win)
+        target_y = self._pill_y + 52
+        if self._bubble_item is None:
+            self._bubble_item = self.canvas.create_image(
+                self.cx, target_y + 14.0, image=self._bubble_img, tags="reply_pill"
+            )
+        else:
+            self.canvas.itemconfigure(self._bubble_item, image=self._bubble_img)
+            self.canvas.coords(self._bubble_item, self.cx, target_y)
+
+        if first_show:
+            if self._bubble_anim_job:
+                try:
+                    self.win.after_cancel(self._bubble_anim_job)
+                except Exception:
+                    pass
+            self._animate_bubble_in(0)
+
         if self._bubble_hide_job:
             try:
                 self.win.after_cancel(self._bubble_hide_job)
@@ -267,14 +373,24 @@ class DynamicIsland:
             self._bubble_hide_job = self.win.after(auto_hide_ms, self.hide_reply)
 
     def hide_reply(self) -> None:
-        self.bubble.place_forget()
+        if self._bubble_anim_job:
+            try:
+                self.win.after_cancel(self._bubble_anim_job)
+            except Exception:
+                pass
+            self._bubble_anim_job = None
+        if self._bubble_item is not None:
+            self.canvas.delete(self._bubble_item)
+            self._bubble_item = None
+        self._bubble_img = None
+        self._bubble_text = ""
         self._bubble_hide_job = None
 
     def toggle_input(self) -> None:
         self.show()
         self._input_visible = not self._input_visible
         if self._input_visible:
-            self.bubble.place_forget()
+            self.hide_reply()
             self.input_frame.place(x=self.cx, y=self._pill_y + 32, anchor="n")
             self.entry.focus_force()
         else:
