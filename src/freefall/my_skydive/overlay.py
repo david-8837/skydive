@@ -7,11 +7,14 @@ screen without intercepting mouse clicks or keyboard input.
 from __future__ import annotations
 
 import ctypes
+import math
 import re
 import sys
 import tkinter as tk
 from dataclasses import dataclass
 from typing import Sequence
+
+from PIL import Image, ImageDraw, ImageTk
 
 TRANSPARENT_KEY = "#010203"
 
@@ -99,6 +102,11 @@ class TeachOverlay:
         self._make_click_through()
         self.win.withdraw()
         self.ops: list[DrawOp] = []
+        self._cursor_pos = (self.screen_w * 0.5, self.screen_h * 0.5)
+        self._cursor_item = None
+        self._cursor_anim_job = None
+        self._cursor_hide_job = None
+        self._cursor_img = self._build_green_cursor()
 
     def _make_click_through(self) -> None:
         if sys.platform != "win32":
@@ -121,37 +129,70 @@ class TeachOverlay:
     def clear(self) -> None:
         self.ops.clear()
         self.canvas.delete("all")
+        self._cursor_item = None
         self.win.withdraw()
 
-    def show_cursor(self, x: float, y: float, label: str = "My Skydive", auto_hide_ms: int = 1200) -> None:
-        """Draw My Skydive's own glowing mint-green agent cursor at screen pixels (x, y)."""
+    def _build_green_cursor(self) -> ImageTk.PhotoImage:
+        """Render a crisp 4x supersampled glowing mint-green AI pointer cursor."""
+        s = 4
+        sz = 44
+        img = Image.new("RGBA", (sz * s, sz * s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        # Soft dark drop-shadow arrow for contrast on any wallpaper/app
+        shadow = [(6*s, 5*s), (6*s, 31*s), (13*s, 25*s), (18*s, 35*s), (22*s, 33*s), (17*s, 23*s), (26*s, 22*s)]
+        d.polygon(shadow, fill=(0, 0, 0, 120))
+        # Crisp glossy mint-green arrow pointer with bright white border
+        pts = [(4*s, 3*s), (4*s, 29*s), (11*s, 23*s), (16*s, 33*s), (20*s, 31*s), (15*s, 21*s), (24*s, 20*s)]
+        d.polygon(pts, fill=(16, 185, 129, 255), outline=(255, 255, 255, 255), width=max(2, int(2.2 * s)))
+        return ImageTk.PhotoImage(img.resize((sz, sz), Image.Resampling.LANCZOS), master=self.win)
+
+    def show_cursor(self, x: float, y: float, label: str = "", auto_hide_ms: int = 2400) -> None:
+        """Smoothly glide My Skydive's independent green AI cursor to (x, y) with a click ripple."""
         self.win.deiconify()
         self.win.lift()
-        self.canvas.delete("agent_cursor")
-        # Soft outer mint ring centered right on click target (x, y)
-        r = 16
-        self.canvas.create_oval(
-            x - r, y - r, x + r, y + r,
-            outline="#34D399", width=3, tags="agent_cursor",
-        )
-        # Arrow pointer tip pointing directly at (x, y)
-        self.canvas.create_polygon(
-            x, y, x, y + 22, x + 7, y + 16, x + 15, y + 16,
-            fill="#10B981", outline="#FFFFFF", width=2, tags="agent_cursor",
-        )
-        if label:
-            tid = self.canvas.create_text(
-                x + 20, y + 8, text=label, fill="#FFFFFF",
-                font=("Segoe UI", 9, "bold"), anchor="nw", tags="agent_cursor",
+
+        if self._cursor_anim_job:
+            try:
+                self.win.after_cancel(self._cursor_anim_job)
+            except Exception:
+                pass
+            self._cursor_anim_job = None
+
+        sx, sy = self._cursor_pos
+        # Offset by tip position inside sprite (4, 3)
+        if self._cursor_item is None:
+            self._cursor_item = self.canvas.create_image(sx - 4, sy - 3, anchor="nw", image=self._cursor_img, tags="agent_cursor")
+
+        def _pulse_ripple(cx: float, cy: float, step: int = 0) -> None:
+            self.canvas.delete("agent_ripple")
+            if step > 8:
+                return
+            r = 8 + step * 3.5
+            self.canvas.create_oval(
+                cx - r, cy - r, cx + r, cy + r,
+                outline="#34D399", width=max(1, 3 - step // 4), tags="agent_ripple",
             )
-            bbox = self.canvas.bbox(tid)
-            if bbox:
-                bg = self.canvas.create_rectangle(
-                    bbox[0] - 4, bbox[1] - 2, bbox[2] + 4, bbox[3] + 2,
-                    fill="#065F46", outline="#6EE7B7", width=1, tags="agent_cursor",
-                )
-                self.canvas.tag_lower(bg, tid)
-        if hasattr(self, "_cursor_hide_job") and self._cursor_hide_job:
+            self.win.after(22, lambda s=step + 1: _pulse_ripple(cx, cy, s))
+
+        total = 10
+        def _glide(step: int = 0) -> None:
+            t = min(1.0, step / total)
+            ease = 1.0 - (1.0 - t) ** 3
+            cx = sx + (x - sx) * ease
+            cy = sy + (y - sy) * ease
+            self._cursor_pos = (cx, cy)
+            if self._cursor_item is not None:
+                self.canvas.coords(self._cursor_item, cx - 4, cy - 3)
+                self.canvas.tag_raise(self._cursor_item)
+            if step < total:
+                self._cursor_anim_job = self.win.after(14, lambda s=step + 1: _glide(s))
+            else:
+                self._cursor_anim_job = None
+                _pulse_ripple(x, y, 0)
+
+        _glide(0)
+
+        if self._cursor_hide_job:
             try:
                 self.win.after_cancel(self._cursor_hide_job)
             except Exception:
@@ -160,7 +201,15 @@ class TeachOverlay:
             self._cursor_hide_job = self.win.after(auto_hide_ms, self.hide_cursor)
 
     def hide_cursor(self) -> None:
+        if self._cursor_anim_job:
+            try:
+                self.win.after_cancel(self._cursor_anim_job)
+            except Exception:
+                pass
+            self._cursor_anim_job = None
         self.canvas.delete("agent_cursor")
+        self.canvas.delete("agent_ripple")
+        self._cursor_item = None
         if not self.ops:
             self.win.withdraw()
 

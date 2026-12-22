@@ -131,6 +131,19 @@ def parse_action_commands(reply_text: str) -> list[ActionOp]:
     return ops
 
 
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+def _get_cursor_pos() -> tuple[int, int] | None:
+    if sys.platform != "win32":
+        return None
+    pt = _POINT()
+    if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+        return (int(pt.x), int(pt.y))
+    return None
+
+
 def _win32_move(sx: int, sy: int) -> None:
     if sys.platform != "win32":
         return
@@ -138,27 +151,37 @@ def _win32_move(sx: int, sy: int) -> None:
 
 
 def _win32_click(sx: int, sy: int, *, right: bool = False, double: bool = False) -> None:
+    """Click at (sx, sy) and immediately restore the user's real mouse cursor."""
     if sys.platform != "win32":
         return
+    saved = _get_cursor_pos()
     _win32_move(sx, sy)
-    time.sleep(0.03)
+    time.sleep(0.025)
     down = MOUSEEVENTF_RIGHTDOWN if right else MOUSEEVENTF_LEFTDOWN
     up = MOUSEEVENTF_RIGHTUP if right else MOUSEEVENTF_LEFTUP
     user32 = ctypes.windll.user32
     count = 2 if double else 1
     for i in range(count):
         user32.mouse_event(down, 0, 0, 0, 0)
-        time.sleep(0.02)
+        time.sleep(0.015)
         user32.mouse_event(up, 0, 0, 0, 0)
         if i + 1 < count:
-            time.sleep(0.06)
+            time.sleep(0.05)
+    # Restore user's own mouse cursor immediately so they never feel hijacked!
+    if saved is not None:
+        time.sleep(0.02)
+        _win32_move(saved[0], saved[1])
 
 
 def _win32_scroll(sx: int, sy: int, dy: int) -> None:
     if sys.platform != "win32":
         return
+    saved = _get_cursor_pos()
     _win32_move(sx, sy)
     ctypes.windll.user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(dy), 0)
+    if saved is not None:
+        time.sleep(0.015)
+        _win32_move(saved[0], saved[1])
 
 
 def _vk_for_key(name: str) -> int | None:
