@@ -31,6 +31,7 @@ from .executor import ActionOp, execute_actions, norm_to_screen
 from .overlay import DrawOp
 from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
+from .uia_helper import find_element_center
 
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
@@ -352,7 +353,13 @@ class RealTimeLiveSession:
             y = float(args.get("y", 500))
             target_desc = str(args.get("target", "")).strip()
             if target_desc:
-                x, y = self._ground_target(target_desc, x, y)
+                # 1st: exact native Windows UI Automation element lookup (password-safe)
+                uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
+                if uia_hit is not None:
+                    x, y, _matched = uia_hit
+                else:
+                    # 2nd fallback: full-res Gemini vision precision grounding
+                    x, y = self._ground_target(target_desc, x, y)
             btn = str(args.get("button", "left")).lower()
             kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
             ops.append(ActionOp(kind=kind, x=x, y=y))
