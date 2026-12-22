@@ -1,10 +1,17 @@
-"""Skydive-style Dynamic Island floating widget for Windows.
+"""Skydive-style ultra-clean rounded Dynamic Island for Windows.
 
-Features:
-- Glowing blue cloud-cursor badge at top center (pulses gently when Listening)
-- Sleek compact frosted pill with live status, Pause/Play button, Stop button, and Settings gear
-- Live black speech bubble directly underneath showing My Skydive's replies
-- Optional inline text input toggled with Ctrl+Space (or clicking the status text)
+Visual design:
+- Custom glowing mint-green cloud-cursor logo overlapping the top edge of the pill
+- True 4x supersampled anti-aliased capsule pill (no boxy tkinter corners!)
+- Crisp status text ('Listening', 'Working', 'Paused', 'Thinking', 'Speaking')
+- Circular black Stop button with white rounded-square icon inside
+- Interactions:
+  * Click Stop circle       -> Stop & return to Settings
+  * Click status text       -> Pause / Resume
+  * Right-click pill/logo   -> Open Settings window
+  * Drag logo or pill       -> Move anywhere on screen
+  * Ctrl + Space            -> Toggle inline text box
+- Live black rounded speech bubble directly underneath for replies
 """
 
 from __future__ import annotations
@@ -14,26 +21,62 @@ import tkinter as tk
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 TRANS_KEY = "#020304"
 LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
 
-# Light frosted pill palette matching the real Skydive aesthetic
-PILL_BG = "#E2E8F0"
-PILL_BORDER = "#CBD5E1"
-PILL_TEXT = "#0F172A"
+# Soft frosted mint capsule matching the user's mint-green logo
+PILL_FILL = (204, 251, 241, 245)       # soft translucent mint
+PILL_FILL_PAUSED = (254, 243, 199, 245) # soft amber when paused
+PILL_BORDER = (153, 246, 228, 255)
+PILL_BORDER_PAUSED = (252, 211, 77, 255)
+PILL_TEXT_HEX = "#0F172A"
 BUBBLE_BG = "#0A0A0A"
 BUBBLE_TEXT = "#FFFFFF"
-BTN_DARK = "#0F172A"
-BTN_DARK_HOVER = "#1E293B"
-BLUE_CORE = "#2563EB"
-BLUE_GLOW = "#60A5FA"
-BLUE_SOFT = "#93C5FD"
+BLUE_CORE = "#10B981"
+
+
+def _render_capsule_png(width: int, height: int, *, paused: bool = False) -> Image.Image:
+    """Render a crisp 4x supersampled rounded capsule with a circular black Stop button."""
+    scale = 4
+    W, H = width * scale, height * scale
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    fill = PILL_FILL_PAUSED if paused else PILL_FILL
+    border = PILL_BORDER_PAUSED if paused else PILL_BORDER
+    d.rounded_rectangle(
+        (2, 2, W - 3, H - 3),
+        radius=(H - 4) // 2,
+        fill=fill,
+        outline=border,
+        width=scale,
+    )
+
+    # Circular black Stop button on the right
+    btn_d = H - 14 * scale
+    bx1 = W - btn_d - 7 * scale
+    by1 = (H - btn_d) // 2
+    bx2 = bx1 + btn_d
+    by2 = by1 + btn_d
+    d.ellipse((bx1, by1, bx2, by2), fill=(10, 10, 10, 255))
+
+    # White rounded square inside the Stop button
+    sq = int(btn_d * 0.38)
+    sx1 = bx1 + (btn_d - sq) // 2
+    sy1 = by1 + (btn_d - sq) // 2
+    d.rounded_rectangle(
+        (sx1, sy1, sx1 + sq, sy1 + sq),
+        radius=max(2, sq // 4),
+        fill=(255, 255, 255, 255),
+    )
+
+    return img.resize((width, height), Image.Resampling.LANCZOS)
 
 
 class DynamicIsland:
-    """Floating top-center Dynamic Island with animated badge, controls, and reply bubble."""
+    """Ultra-clean capsule Dynamic Island with overlapping logo, circular Stop, and reply bubble."""
 
     def __init__(
         self,
@@ -56,13 +99,19 @@ class DynamicIsland:
         self.win.attributes("-transparentcolor", TRANS_KEY)
         self.win.configure(bg=TRANS_KEY)
 
-        self._w = 420
-        self._h = 190
+        self._w = 400
+        self._h = 205
         sw = self.win.winfo_screenwidth()
         x = max(0, (sw - self._w) // 2)
-        self.win.geometry(f"{self._w}x{self._h}+{x}+24")
+        self.win.geometry(f"{self._w}x{self._h}+{x}+18")
+
+        self.cx = self._w // 2
+        self._pill_w = 148
+        self._pill_h = 44
+        self._pill_y = 84  # logo overlaps the top edge of the capsule!
 
         self._drag_origin = (0, 0)
+        self._drag_moved = False
         self._status = "Listening"
         self._paused = False
         self._pulse_phase = 0.0
@@ -73,71 +122,52 @@ class DynamicIsland:
         self.canvas = tk.Canvas(self.win, width=self._w, height=self._h, bg=TRANS_KEY, highlightthickness=0)
         self.canvas.pack()
 
-        # Pre-render a few pulse sizes of the custom My Skydive logo for smooth animation
+        # Pre-render smooth anti-aliased capsule backgrounds (active + paused)
+        self._pill_img_active = ImageTk.PhotoImage(_render_capsule_png(self._pill_w, self._pill_h, paused=False), master=self.win)
+        self._pill_img_paused = ImageTk.PhotoImage(_render_capsule_png(self._pill_w, self._pill_h, paused=True), master=self.win)
+
+        # Pre-render pulse sizes of the custom mint-green cloud-cursor logo
         self._logo_frames: list[ImageTk.PhotoImage] = []
         if LOGO_PATH.exists():
             try:
                 base_im = Image.open(LOGO_PATH).convert("RGBA")
-                for sz in (64, 67, 70, 73):
+                for sz in (74, 77, 80, 83):
                     resized = base_im.resize((sz, sz), Image.Resampling.LANCZOS)
                     self._logo_frames.append(ImageTk.PhotoImage(resized, master=self.win))
             except Exception:
                 self._logo_frames = []
 
-        # Draw custom glowing mint-green cloud-arrow badge (centered at top)
-        self.cx = self._w // 2
+        # Draw capsule behind logo so the cloud-cursor logo softly overlaps the pill top edge
+        self._pill_item = self.canvas.create_image(
+            self.cx, self._pill_y, image=self._pill_img_active, tags="pill"
+        )
+        self._status_item = self.canvas.create_text(
+            self.cx - 18, self._pill_y,
+            text="Listening",
+            fill=PILL_TEXT_HEX,
+            font=("Segoe UI", 11, "bold"),
+            tags="pill_text",
+        )
         self._draw_badge(0.0)
 
-        # Compact frosted pill directly below badge
-        self.pill = tk.Frame(self.win, bg=PILL_BG, highlightbackground=PILL_BORDER, highlightthickness=1)
-        self.pill.place(x=self.cx, y=82, anchor="n")
-        self.pill.bind("<Button-1>", self._start_drag)
-        self.pill.bind("<B1-Motion>", self._on_drag)
-
-        self.status_lbl = tk.Label(
-            self.pill, text="Listening", bg=PILL_BG, fg=PILL_TEXT,
-            font=("Segoe UI", 10, "bold"), padx=12, pady=5, cursor="fleur"
-        )
-        self.status_lbl.pack(side="left")
-        self.status_lbl.bind("<Button-1>", self._start_drag)
-        self.status_lbl.bind("<B1-Motion>", self._on_drag)
-
-        # Pause / Play button
-        self.pause_btn = tk.Button(
-            self.pill, text="II", command=self.on_toggle_pause,
-            bg=BTN_DARK, fg="#FFFFFF", activebackground=BTN_DARK_HOVER, activeforeground="#FFFFFF",
-            relief="flat", width=3, font=("Segoe UI", 9, "bold"), cursor="hand2"
-        )
-        self.pause_btn.pack(side="left", padx=(2, 3), pady=4)
-
-        # Stop square button
-        self.stop_btn = tk.Button(
-            self.pill, text="■", command=self.on_stop,
-            bg=BTN_DARK, fg="#FFFFFF", activebackground="#DC2626", activeforeground="#FFFFFF",
-            relief="flat", width=2, font=("Segoe UI", 9, "bold"), cursor="hand2"
-        )
-        self.stop_btn.pack(side="left", padx=(0, 3), pady=4)
-
-        # Settings gear button
-        self.gear_btn = tk.Button(
-            self.pill, text="⚙", command=self.on_open_settings,
-            bg=PILL_BG, fg="#334155", activebackground=PILL_BORDER, activeforeground=PILL_TEXT,
-            relief="flat", width=2, font=("Segoe UI", 10), cursor="hand2"
-        )
-        self.gear_btn.pack(side="left", padx=(0, 6), pady=4)
+        # Event bindings on canvas
+        self.canvas.bind("<ButtonPress-1>", self._on_press)
+        self.canvas.bind("<B1-Motion>", self._on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Button-3>", lambda _e: self.on_open_settings())
 
         # Live black speech reply bubble (hidden until a reply arrives)
         self.bubble = tk.Label(
             self.win, text="", bg=BUBBLE_BG, fg=BUBBLE_TEXT,
-            font=("Segoe UI", 11, "bold"), padx=16, pady=7,
-            wraplength=370, justify="center"
+            font=("Segoe UI", 10, "bold"), padx=16, pady=7,
+            wraplength=360, justify="center"
         )
 
         # Optional compact inline text box (toggled by Ctrl+Space)
         self.input_frame = tk.Frame(self.win, bg=BUBBLE_BG, padx=8, pady=5)
         self.entry = tk.Entry(
             self.input_frame, bg="#1E293B", fg="#FFFFFF", insertbackground="#FFFFFF",
-            relief="flat", font=("Segoe UI", 10), width=30
+            relief="flat", font=("Segoe UI", 10), width=28
         )
         self.entry.pack(side="left", ipady=3, padx=(0, 6))
         self.entry.bind("<Return>", self._submit_text)
@@ -151,33 +181,39 @@ class DynamicIsland:
 
     def _draw_badge(self, pulse: float) -> None:
         self.canvas.delete("badge")
-        cy = 44
+        cy = 44  # sits nicely overlapping the top edge of the pill at y=84-22=62
         if self._logo_frames:
             idx = min(len(self._logo_frames) - 1, max(0, int(round(pulse * (len(self._logo_frames) - 1)))))
             self.canvas.create_image(self.cx, cy, image=self._logo_frames[idx], tags="badge")
             return
-        r_outer = 26 + pulse * 4
-        # Fallback drawn silhouette if logo asset is missing
-        for i in range(6):
-            angle = i * (math.pi / 3.0)
-            ox = self.cx + math.cos(angle) * 14
-            oy = cy + math.sin(angle) * 12
-            self.canvas.create_oval(
-                ox - 16, oy - 16, ox + 16, oy + 16,
-                fill=BLUE_SOFT, outline="", tags="badge"
-            )
-        self.canvas.create_oval(
-            self.cx - r_outer, cy - r_outer * 0.85,
-            self.cx + r_outer, cy + r_outer * 0.85,
-            fill=BLUE_GLOW, outline="", tags="badge"
-        )
-        self.canvas.create_polygon(
-            self.cx - 8, cy - 10,
-            self.cx + 12, cy - 1,
-            self.cx + 2, cy + 3,
-            self.cx - 1, cy + 12,
-            fill="#0F172A", outline="#1E293B", width=1, tags="badge"
-        )
+        r = 28 + pulse * 3
+        self.canvas.create_oval(self.cx - r, cy - r, self.cx + r, cy + r, fill="#34D399", outline="", tags="badge")
+
+    def _on_press(self, event) -> None:
+        self._drag_origin = (event.x, event.y)
+        self._drag_moved = False
+
+    def _on_drag(self, event) -> None:
+        dx = event.x - self._drag_origin[0]
+        dy = event.y - self._drag_origin[1]
+        if abs(dx) > 3 or abs(dy) > 3:
+            self._drag_moved = True
+        x = self.win.winfo_x() + dx
+        y = self.win.winfo_y() + dy
+        self.win.geometry(f"+{x}+{y}")
+
+    def _on_release(self, event) -> None:
+        if self._drag_moved:
+            return
+        # Check if user clicked inside the circular black Stop button on the right of the pill
+        pill_right = self.cx + self._pill_w // 2
+        pill_top = self._pill_y - self._pill_h // 2
+        pill_bot = self._pill_y + self._pill_h // 2
+        if pill_top <= event.y <= pill_bot:
+            if (pill_right - 40) <= event.x <= pill_right:
+                self.on_stop()
+            elif (self.cx - self._pill_w // 2) <= event.x < (pill_right - 40):
+                self.on_toggle_pause()
 
     def _animate(self) -> None:
         if not self.win.winfo_exists() or self.win.state() == "withdrawn":
@@ -187,18 +223,10 @@ class DynamicIsland:
             self._draw_badge(0.0)
         else:
             self._pulse_phase += 0.22
-            speed = 2.0 if self._status in ("Speaking", "Thinking") else 1.0
+            speed = 2.0 if self._status in ("Speaking", "Thinking") or self._status.startswith("Doing:") else 1.0
             pulse = (math.sin(self._pulse_phase * speed) + 1.0) * 0.5
             self._draw_badge(pulse)
         self._anim_job = self.win.after(60, self._animate)
-
-    def _start_drag(self, event) -> None:
-        self._drag_origin = (event.x, event.y)
-
-    def _on_drag(self, event) -> None:
-        x = self.win.winfo_x() + (event.x - self._drag_origin[0])
-        y = self.win.winfo_y() + (event.y - self._drag_origin[1])
-        self.win.geometry(f"+{x}+{y}")
 
     def show(self) -> None:
         self.win.deiconify()
@@ -217,20 +245,19 @@ class DynamicIsland:
         self.win.withdraw()
 
     def set_status(self, status: str) -> None:
-        self._status = status
-        self._paused = status == "Paused"
-        self.status_lbl.configure(text=status)
-        self.pause_btn.configure(text="▸" if self._paused else "II")
+        # Keep the minimal pill text short & clean like 'Working', 'Listening', 'Paused'
+        display = "Working" if status.startswith("Doing:") else status
+        self._status = display
+        self._paused = display == "Paused"
+        self.canvas.itemconfigure(self._pill_item, image=self._pill_img_paused if self._paused else self._pill_img_active)
+        self.canvas.itemconfigure(self._status_item, text=display)
 
     def show_reply(self, text: str, auto_hide_ms: int = 8000) -> None:
         clean = (text or "").strip()
         if not clean:
             return
         self.bubble.configure(text=clean[:180])
-        if self._input_visible:
-            self.bubble.place(x=self.cx, y=126, anchor="n")
-        else:
-            self.bubble.place(x=self.cx, y=126, anchor="n")
+        self.bubble.place(x=self.cx, y=self._pill_y + 32, anchor="n")
         if self._bubble_hide_job:
             try:
                 self.win.after_cancel(self._bubble_hide_job)
@@ -248,7 +275,7 @@ class DynamicIsland:
         self._input_visible = not self._input_visible
         if self._input_visible:
             self.bubble.place_forget()
-            self.input_frame.place(x=self.cx, y=126, anchor="n")
+            self.input_frame.place(x=self.cx, y=self._pill_y + 32, anchor="n")
             self.entry.focus_force()
         else:
             self.input_frame.place_forget()
