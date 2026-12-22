@@ -24,7 +24,27 @@ from typing import Callable
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 TRANS_KEY = "#020304"
+TRANS_KEY_RGB = (2, 3, 4)
 LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
+
+
+def _strip_dark_halo(img: Image.Image, alpha_cutoff: int = 185) -> Image.Image:
+    """Prevent Tk colorkey transparency from creating black anti-alias halos.
+
+    Any pixel with alpha < alpha_cutoff becomes pure TRANS_KEY (100% transparent);
+    visible edge pixels stay fully opaque with their TRUE color (never blended with black!).
+    """
+    rgba = img.convert("RGBA")
+    px = rgba.load()
+    w, h = rgba.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a < alpha_cutoff:
+                px[x, y] = (TRANS_KEY_RGB[0], TRANS_KEY_RGB[1], TRANS_KEY_RGB[2], 255)
+            else:
+                px[x, y] = (r, g, b, 255)
+    return rgba
 
 PILL_FILL = (204, 251, 241, 248)        # soft frosted mint
 PILL_FILL_PAUSED = (254, 243, 199, 248) # soft amber when paused
@@ -120,7 +140,7 @@ def _render_morph_pill(width: int, height: int, *, paused: bool = False) -> Imag
         radius=max(2, sq // 4),
         fill=(255, 255, 255, 255),
     )
-    return img.resize((max(80, int(width)), max(36, int(height))), Image.Resampling.BILINEAR)
+    return _strip_dark_halo(img.resize((max(80, int(width)), max(36, int(height))), Image.Resampling.BILINEAR), alpha_cutoff=140)
 
 
 class DynamicIsland:
@@ -179,12 +199,13 @@ class DynamicIsland:
         self.canvas = tk.Canvas(self.win, width=self._w, height=self._h, bg=TRANS_KEY, highlightthickness=0)
         self.canvas.pack()
 
-        # Single crisp high-res mint-green cloud-cursor logo
+        # Single crisp high-res mint-green cloud-cursor logo (halo-free on light AND dark screens!)
         self._logo_img = None
         if LOGO_PATH.exists():
             try:
                 base_im = Image.open(LOGO_PATH).convert("RGBA")
-                self._logo_img = ImageTk.PhotoImage(base_im.resize((78, 78), Image.Resampling.LANCZOS), master=self.win)
+                resized = base_im.resize((78, 78), Image.Resampling.LANCZOS)
+                self._logo_img = ImageTk.PhotoImage(_strip_dark_halo(resized, alpha_cutoff=210), master=self.win)
             except Exception:
                 self._logo_img = None
 
