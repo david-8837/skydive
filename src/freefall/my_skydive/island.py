@@ -245,15 +245,23 @@ class DynamicIsland:
             self.canvas.coords(self._pill_item, self.cx, cy)
             self._last_rendered_size = (iw, ih, self._paused)
 
-        # Keep text nicely centered inside the left zone (leaving room for the Stop button)
-        text_x = self.cx - 18
-        if self._showing_reply and self._cur_w > COMPACT_W + 24:
-            text_x = self.cx - (iw // 2) + 22
-            self.canvas.itemconfigure(self._text_item, anchor="w", font=("Segoe UI", 10, "bold"))
+        # Keep text nicely inside the pill; NEVER spill outside while expanding/shrinking!
+        iw = max(COMPACT_W, int(round(self._cur_w)))
+        ih = max(COMPACT_H, int(round(self._cur_h)))
+        cy = self._pill_top + ih // 2
+        if self._showing_reply:
+            # Show full reply ONLY once the pill is wide & tall enough to hold it cleanly
+            ready = (self._cur_w >= self._target_w - 26) and (self._cur_h >= self._target_h - 8)
+            if ready:
+                text_x = self.cx - (iw // 2) + PAD_LEFT
+                self.canvas.itemconfigure(self._text_item, anchor="w", font=("Segoe UI", 10, "bold"), text=self._display_text)
+                self.canvas.coords(self._text_item, text_x, cy)
+            else:
+                self.canvas.itemconfigure(self._text_item, anchor="center", font=("Segoe UI", 11, "bold"), text="")
+                self.canvas.coords(self._text_item, self.cx - 18, cy)
         else:
-            self.canvas.itemconfigure(self._text_item, anchor="center", font=("Segoe UI", 11, "bold"))
-        self.canvas.coords(self._text_item, text_x, cy)
-        self.canvas.itemconfigure(self._text_item, text=self._display_text)
+            self.canvas.itemconfigure(self._text_item, anchor="center", font=("Segoe UI", 11, "bold"), text=self._display_text, width=0)
+            self.canvas.coords(self._text_item, self.cx - 18, cy)
         if self._badge_item is not None:
             self.canvas.tag_raise(self._badge_item)
 
@@ -356,7 +364,7 @@ class DynamicIsland:
         self._showing_reply = True
         self._display_text = display_text
 
-        # Measure REAL rendered Tk font width (100% DPI-accurate on any Windows scaling!)
+        # Measure REAL rendered Tk font width off-display without flashing text outside compact pill
         max_text_w = MAX_EXPANDED_W - PAD_LEFT - STOP_ZONE
         self.canvas.itemconfigure(
             self._text_item,
@@ -372,6 +380,8 @@ class DynamicIsland:
             real_th = bbox[3] - bbox[1]
         else:
             real_tw, real_th = 180, 20
+        # Hide text immediately before the pill finishes blooming open
+        self.canvas.itemconfigure(self._text_item, text="")
 
         self._target_w = float(max(COMPACT_W, min(MAX_EXPANDED_W, real_tw + PAD_LEFT + STOP_ZONE)))
         self._target_h = float(max(COMPACT_H, real_th + 22))
