@@ -104,9 +104,9 @@ class DynamicIsland:
 
         # Pause / Play button
         self.pause_btn = tk.Button(
-            self.pill, text="⏸", command=self.on_toggle_pause,
+            self.pill, text="II", command=self.on_toggle_pause,
             bg=BTN_DARK, fg="#FFFFFF", activebackground=BTN_DARK_HOVER, activeforeground="#FFFFFF",
-            relief="flat", width=2, font=("Segoe UI", 9, "bold"), cursor="hand2"
+            relief="flat", width=3, font=("Segoe UI", 9, "bold"), cursor="hand2"
         )
         self.pause_btn.pack(side="left", padx=(2, 3), pady=4)
 
@@ -220,7 +220,7 @@ class DynamicIsland:
         self._status = status
         self._paused = status == "Paused"
         self.status_lbl.configure(text=status)
-        self.pause_btn.configure(text="▶" if self._paused else "⏸")
+        self.pause_btn.configure(text="▸" if self._paused else "II")
 
     def show_reply(self, text: str, auto_hide_ms: int = 8000) -> None:
         clean = (text or "").strip()
