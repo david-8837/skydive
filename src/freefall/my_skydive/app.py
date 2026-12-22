@@ -27,28 +27,28 @@ from .settings import (
     set_external_api_key,
 )
 
-# Neutral graphite palette matched closely to Muelle + user's mint-green logo accent
+# Exact Muelle / macOS System Settings dark palette (Apple Blue accent)
 SIDEBAR_BG = "#28282B"
 CONTENT_BG = "#1E1E20"
 CARD_BG = "#2B2B2E"
-CARD_SELECTED_BG = "#1D2F29"
+CARD_SELECTED_BG = "#1F2D3D"
 INPUT_BG = "#3A3A3E"
 DIVIDER = "#3C3C40"
-BLUE = "#10B981"       # primary mint/emerald accent matching logo
-BLUE_HOVER = "#059669"
+BLUE = "#0A84FF"       # exact Muelle / Apple System Blue accent
+BLUE_HOVER = "#0070E0"
 FG = "#F5F5F7"
 FG_MUTED = "#98989D"
-GREEN = "#34D399"
-AMBER = "#FBBF24"
+GREEN = "#30D158"
+AMBER = "#FFD60A"
 
 NAV_ITEMS = (
-    ("general", "General", "#10B981", "⚡"),
-    ("model", "Model & Speed", "#8B5CF6", "🧠"),
-    ("island", "Island", "#06B6D4", "☁"),
-    ("shortcuts", "Shortcuts", "#F59E0B", "⌨"),
-    ("privacy", "Privacy & Keys", "#22C55E", "🔒"),
-    ("instructions", "Instructions", "#38BDF8", "✎"),
-    ("about", "About", "#64748B", "ⓘ"),
+    ("general", "General", "#0A84FF", "⚡"),
+    ("model", "Model & Speed", "#BF5AF2", "🧠"),
+    ("island", "Island", "#FF375F", "☁"),
+    ("shortcuts", "Shortcuts", "#FF9F0A", "⌨"),
+    ("privacy", "Privacy & Keys", "#30D158", "🔒"),
+    ("instructions", "Instructions", "#64D2FF", "✎"),
+    ("about", "About", "#8E8E93", "ⓘ"),
 )
 
 
@@ -529,7 +529,7 @@ class MySkydiveApp:
                 _round_rect_img(card_w, card_h, 14, CARD_BG, DIVIDER, 1, CONTENT_BG, check=False),
                 master=self.root,
             )
-            card_ic_on = ImageTk.PhotoImage(make_card_icon(value, GREEN, size=34), master=self.root)
+            card_ic_on = ImageTk.PhotoImage(make_card_icon(value, BLUE, size=34), master=self.root)
             card_ic_off = ImageTk.PhotoImage(make_card_icon(value, FG, size=34), master=self.root)
             cv = tk.Canvas(row, width=card_w, height=card_h, bg=CONTENT_BG, highlightthickness=0, cursor="hand2")
             cv.pack(side="left", padx=5)
