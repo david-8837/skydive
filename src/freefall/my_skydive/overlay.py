@@ -123,21 +123,21 @@ class TeachOverlay:
         self.canvas.delete("all")
         self.win.withdraw()
 
-    def show_cursor(self, x: float, y: float, label: str = "My Skydive") -> None:
-        """Draw My Skydive's own glowing agent cursor at screen pixels (x, y)."""
+    def show_cursor(self, x: float, y: float, label: str = "My Skydive", auto_hide_ms: int = 1200) -> None:
+        """Draw My Skydive's own glowing mint-green agent cursor at screen pixels (x, y)."""
         self.win.deiconify()
         self.win.lift()
         self.canvas.delete("agent_cursor")
-        # Soft outer ring
+        # Soft outer mint ring centered right on click target (x, y)
         r = 16
         self.canvas.create_oval(
             x - r, y - r, x + r, y + r,
-            outline="#38BDF8", width=3, tags="agent_cursor",
+            outline="#34D399", width=3, tags="agent_cursor",
         )
-        # Arrow pointer triangle
+        # Arrow pointer tip pointing directly at (x, y)
         self.canvas.create_polygon(
             x, y, x, y + 22, x + 7, y + 16, x + 15, y + 16,
-            fill="#3B82F6", outline="#FFFFFF", width=2, tags="agent_cursor",
+            fill="#10B981", outline="#FFFFFF", width=2, tags="agent_cursor",
         )
         if label:
             tid = self.canvas.create_text(
@@ -148,9 +148,16 @@ class TeachOverlay:
             if bbox:
                 bg = self.canvas.create_rectangle(
                     bbox[0] - 4, bbox[1] - 2, bbox[2] + 4, bbox[3] + 2,
-                    fill="#1D4ED8", outline="#93C5FD", width=1, tags="agent_cursor",
+                    fill="#065F46", outline="#6EE7B7", width=1, tags="agent_cursor",
                 )
                 self.canvas.tag_lower(bg, tid)
+        if hasattr(self, "_cursor_hide_job") and self._cursor_hide_job:
+            try:
+                self.win.after_cancel(self._cursor_hide_job)
+            except Exception:
+                pass
+        if auto_hide_ms > 0:
+            self._cursor_hide_job = self.win.after(auto_hide_ms, self.hide_cursor)
 
     def hide_cursor(self) -> None:
         self.canvas.delete("agent_cursor")

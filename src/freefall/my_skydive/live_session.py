@@ -34,7 +34,7 @@ from .settings import AppSettings, get_api_key
 
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
-FRAME_INTERVAL_S = 2.0
+FRAME_INTERVAL_S = 1.2
 
 # Known friendly Windows app aliases for safe open_app()
 _APP_ALIASES: dict[str, str] = {
@@ -183,6 +183,7 @@ class RealTimeLiveSession:
         self.model = model
         self._stop_event = threading.Event()
         self._paused = threading.Event()
+        self._force_frame = threading.Event()
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pending_text: asyncio.Queue[str] | None = None
@@ -287,8 +288,9 @@ class RealTimeLiveSession:
             try:
                 import os
                 os.startfile(target)  # safe Win32 shell open
-                time.sleep(0.9)  # let the app appear before follow-up click/type
-                return {"ok": True, "result": f"Opened {raw_name}."}
+                time.sleep(1.3)  # let the app finish opening/rendering
+                self._force_frame.set()  # push a fresh sharp frame immediately
+                return {"ok": True, "result": f"Opened {raw_name}. Look at the updated screen frame before clicking anything inside it."}
             except Exception as exc:
                 return {"ok": False, "error": f"Could not open '{raw_name}': {exc}"}
 
@@ -353,10 +355,13 @@ class RealTimeLiveSession:
             else (
                 "You are in DO IT FOR ME mode and you HAVE REAL HANDS via your tools! "
                 "When the user asks you to open an app, click, type, press keys, or scroll, "
-                "ALWAYS call the matching tool (open_app, click_at, type_text, press_key, scroll_screen) "
-                "immediately while giving a short friendly spoken update. "
-                "To type inside Notepad or an app: first open_app, wait a moment, then click_at the center, then type_text. "
-                "Coordinates use a 0-1000 normalized grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom)."
+                "call the matching tool (open_app, click_at, type_text, press_key, scroll_screen). "
+                "IMPORTANT ACCURACY RULE: Never guess coordinates of an app you just opened. "
+                "Wait until you see the updated screen image, then aim click_at(x, y) at the EXACT center "
+                "of the target icon, profile card, or text box using a 0-1000 normalized grid "
+                "(x=0 is left edge, x=500 is middle horizontally, x=1000 is right edge; "
+                "y=0 is top edge, y=500 is middle vertically, y=1000 is bottom edge). "
+                "Only say you clicked something after the tool returns ok=true."
             )
         )
         setup_msg = build_setup_message(
@@ -451,15 +456,17 @@ class RealTimeLiveSession:
                 async def send_screen_loop():
                     last_sent = 0.0
                     while not self._stop_event.is_set():
-                        await asyncio.sleep(0.4)
+                        await asyncio.sleep(0.2)
                         if self._paused.is_set():
                             continue
+                        forced = self._force_frame.is_set()
                         now = time.monotonic()
-                        if now - last_sent < FRAME_INTERVAL_S:
+                        if not forced and (now - last_sent < FRAME_INTERVAL_S):
                             continue
+                        self._force_frame.clear()
                         last_sent = now
                         try:
-                            frame, _ms = capture_screen_jpeg(max_width=1024, quality=60)
+                            frame, _ms = capture_screen_jpeg(max_width=1280, quality=72)
                             msg = {
                                 "realtimeInput": {
                                     "video": {
