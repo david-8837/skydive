@@ -26,7 +26,7 @@ from .settings import (
     save_settings,
     set_external_api_key,
 )
-from .voice import MicRecorder, transcribe_with_gemini
+from .voice import SILENCE_PEAK_THRESHOLD, MicRecorder, transcribe_with_gemini, wav_peak_level
 
 # Modern dark-glass palette
 BG = "#0B1120"
@@ -354,6 +354,11 @@ class MySkydiveApp:
         wav = self._recorder.stop_wav()
         if not wav:
             self.set_status("No audio", WARN)
+            return
+        peak = wav_peak_level(wav)
+        if peak < SILENCE_PEAK_THRESHOLD:
+            self.set_status("Mic silent", WARN)
+            self.reply_var.set("No mic sound detected — check mic mute or Windows Sound > Input volume.")
             return
         key = get_api_key("gemini")
         if not key:

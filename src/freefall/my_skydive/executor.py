@@ -84,26 +84,29 @@ def parse_action_commands(reply_text: str) -> list[ActionOp]:
     """Parse one-per-line agent commands from model output."""
     ops: list[ActionOp] = []
     for raw in (reply_text or "").splitlines():
-        line = raw.strip().strip("`").strip()
+        line = raw.strip()
+        # Strip optional bullet/numbering/backticks that LLMs sometimes emit
+        line = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
+        line = line.strip("`").strip()
         if not line:
             continue
-        m = re.match(rf"^click\s+{_NUM}\s+{_NUM}(?:\s+(left|right|middle))?$", line, re.I)
+        m = re.match(rf"^click\s+{_NUM}[\s,]+{_NUM}(?:\s+(left|right|middle))?$", line, re.I)
         if m:
             btn = (m.group(3) or "left").lower()
             kind = "right" if btn == "right" else "click"
             ops.append(ActionOp(kind=kind, x=float(m.group(1)), y=float(m.group(2))))
             continue
-        m = re.match(rf"^double\s+{_NUM}\s+{_NUM}$", line, re.I)
+        m = re.match(rf"^double\s+{_NUM}[\s,]+{_NUM}$", line, re.I)
         if m:
             ops.append(ActionOp(kind="double", x=float(m.group(1)), y=float(m.group(2))))
             continue
-        m = re.match(rf"^move\s+{_NUM}\s+{_NUM}$", line, re.I)
+        m = re.match(rf"^move\s+{_NUM}[\s,]+{_NUM}$", line, re.I)
         if m:
             ops.append(ActionOp(kind="move", x=float(m.group(1)), y=float(m.group(2))))
             continue
-        m = re.match(rf'^type\s+"([^"]*)"$', line, re.I)
+        m = re.match(r'^type\s+(?:"([^"]*)"|\'([^\']*)\')$', line, re.I)
         if m:
-            ops.append(ActionOp(kind="type", text=m.group(1)))
+            ops.append(ActionOp(kind="type", text=m.group(1) if m.group(1) is not None else m.group(2)))
             continue
         m = re.match(rf"^press\s+([a-zA-Z0-9_+]+)$", line, re.I)
         if m:
@@ -315,7 +318,7 @@ def execute_actions(
                     _win32_move(sx, sy)
                 elif op.kind == "click":
                     _win32_click(sx, sy)
-                    time.sleep(0.15)  # let target window receive focus before typing
+                    time.sleep(0.25)  # let target window receive focus before typing
                 elif op.kind == "double":
                     _win32_click(sx, sy, double=True)
                 elif op.kind == "right":

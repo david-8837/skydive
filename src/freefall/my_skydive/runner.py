@@ -99,6 +99,7 @@ def build_system_prompt(settings: AppSettings) -> str:
     else:
         base += (
             "\n\nMODE: DO IT FOR ME. "
+            "Ignore the small dark 'My Skydive' floating bar near the top center of the screen. "
             "You control the Windows desktop using a 0-1000 normalized coordinate grid "
             "(x=0 left, x=1000 right, y=0 top, y=1000 bottom). "
             "Output ONLY the next safe command line(s), one per line:\n"
@@ -202,6 +203,21 @@ async def _run_async(
                 timing.model_ms = (time.perf_counter() - t_model) * 1000.0
                 timing.total_ms = (time.perf_counter() - t_total) * 1000.0
                 return RunResult(ok=False, reply="", timing=timing, error=f"Live & fallback failed: {fb_exc}", mode_used=mode_used)
+        elif not chunks and provider_override is None and not is_stopped():
+            # Transient network/429/503 retry once after a short pause
+            await asyncio.sleep(0.5)
+            try:
+                retry_provider = build_provider(settings)
+                async for chunk in retry_provider.stream(messages, images=images, max_tokens=256):
+                    if is_stopped():
+                        timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+                        timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+                        return RunResult(ok=False, reply="".join(chunks), timing=timing, blocked_by_stop=True, mode_used=mode_used)
+                    chunks.append(chunk)
+            except Exception as retry_exc:
+                timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+                timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+                return RunResult(ok=False, reply="", timing=timing, error=str(retry_exc), mode_used=mode_used)
         else:
             timing.model_ms = (time.perf_counter() - t_model) * 1000.0
             timing.total_ms = (time.perf_counter() - t_total) * 1000.0

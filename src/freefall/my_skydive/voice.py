@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import base64
 import io
+import struct
 import threading
 import wave
-from typing import Callable
 
 import httpx
 
 SAMPLE_RATE = 16_000
+SILENCE_PEAK_THRESHOLD = 120  # out of 32767 for PCM16
+
+
+def wav_peak_level(wav_bytes: bytes) -> int:
+    """Return max absolute PCM16 sample amplitude (0..32767) from a WAV buffer."""
+    if not wav_bytes or len(wav_bytes) <= 44:
+        return 0
+    pcm = wav_bytes[44:]
+    n_samples = len(pcm) // 2
+    if n_samples <= 0:
+        return 0
+    samples = struct.unpack("<" + "h" * n_samples, pcm[: n_samples * 2])
+    return max(abs(s) for s in samples)
 
 
 class MicRecorder:
@@ -69,8 +82,13 @@ class MicRecorder:
 
 
 def transcribe_with_gemini(wav_bytes: bytes, api_key: str, model: str = "gemini-3.1-flash-lite") -> str:
-    """Transcribe a short WAV recording directly with Gemini."""
+    """Transcribe a short WAV recording directly with Gemini.
+
+    Returns "" immediately if the audio is silent so Gemini never hallucinates.
+    """
     if not wav_bytes or not api_key:
+        return ""
+    if wav_peak_level(wav_bytes) < SILENCE_PEAK_THRESHOLD:
         return ""
     b64 = base64.b64encode(wav_bytes).decode("ascii")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model.removeprefix('models/')}:generateContent"
@@ -80,7 +98,12 @@ def transcribe_with_gemini(wav_bytes: bytes, api_key: str, model: str = "gemini-
                 "role": "user",
                 "parts": [
                     {"inline_data": {"mime_type": "audio/wav", "data": b64}},
-                    {"text": "Transcribe the user's spoken request accurately. Output only the spoken words, nothing else."},
+                    {
+                        "text": (
+                            "Transcribe the user's spoken words accurately. "
+                            "If there is only silence, breathing, or background noise, output NOTHING (an empty response)."
+                        )
+                    },
                 ],
             }
         ],
@@ -93,5 +116,8 @@ def transcribe_with_gemini(wav_bytes: bytes, api_key: str, model: str = "gemini-
         for part in cand.get("content", {}).get("parts", []):
             txt = part.get("text")
             if txt and not part.get("thought"):
-                return txt.strip()
+                cleaned = txt.strip()
+                if cleaned.lower() in ("none", "empty", "silence", "[silence]", "(silence)"):
+                    return ""
+                return cleaned
     return ""

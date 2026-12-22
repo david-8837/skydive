@@ -214,3 +214,29 @@ def test_win32_input_struct_size():
 
     if sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8:
         assert ctypes.sizeof(_INPUT) == 40
+
+
+def test_parse_action_variants():
+    text = "- click 500, 400\n1. type 'hello world'\n* done \"ok\""
+    ops = parse_action_commands(text)
+    assert [o.kind for o in ops] == ["click", "type", "done"]
+    assert (ops[0].x, ops[0].y) == (500.0, 400.0)
+    assert ops[1].text == "hello world"
+
+
+def test_wav_peak_level_detects_silence():
+    import io
+    import struct
+    import wave
+    from freefall.my_skydive.voice import SILENCE_PEAK_THRESHOLD, transcribe_with_gemini, wav_peak_level
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(struct.pack("<10h", *([0] * 10)))
+    silent_wav = buf.getvalue()
+    assert wav_peak_level(silent_wav) < SILENCE_PEAK_THRESHOLD
+    # Must return empty immediately without calling Gemini
+    assert transcribe_with_gemini(silent_wav, "fake-key") == ""
