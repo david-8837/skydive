@@ -372,7 +372,30 @@ class DynamicIsland:
         if auto_hide_ms > 0:
             self._bubble_hide_job = self.win.after(auto_hide_ms, self.hide_reply)
 
+    def _animate_bubble_out(self, step: int = 0) -> None:
+        if not self._bubble_item:
+            return
+        total = 6
+        t = min(1.0, step / total)
+        ease = t ** 2
+        start_y = self._pill_y + 52
+        self.canvas.coords(self._bubble_item, self.cx, start_y + ease * 14.0)
+        if step < total:
+            self._bubble_anim_job = self.win.after(16, lambda s=step + 1: self._animate_bubble_out(s))
+        else:
+            self.canvas.delete(self._bubble_item)
+            self._bubble_item = None
+            self._bubble_img = None
+            self._bubble_text = ""
+            self._bubble_anim_job = None
+
     def hide_reply(self) -> None:
+        if self._bubble_hide_job:
+            try:
+                self.win.after_cancel(self._bubble_hide_job)
+            except Exception:
+                pass
+            self._bubble_hide_job = None
         if self._bubble_anim_job:
             try:
                 self.win.after_cancel(self._bubble_anim_job)
@@ -380,11 +403,7 @@ class DynamicIsland:
                 pass
             self._bubble_anim_job = None
         if self._bubble_item is not None:
-            self.canvas.delete(self._bubble_item)
-            self._bubble_item = None
-        self._bubble_img = None
-        self._bubble_text = ""
-        self._bubble_hide_job = None
+            self._animate_bubble_out(0)
 
     def toggle_input(self) -> None:
         self.show()

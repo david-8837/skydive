@@ -320,6 +320,9 @@ class MySkydiveApp:
         self._nav_pill_active = ImageTk.PhotoImage(
             _round_rect_img(195, 34, 8, BLUE, None, 0, SIDEBAR_BG), master=self.root
         )
+        self._nav_pill_hover = ImageTk.PhotoImage(
+            _round_rect_img(195, 34, 8, "#333337", None, 0, SIDEBAR_BG), master=self.root
+        )
         self._nav_pill_idle = ImageTk.PhotoImage(
             _round_rect_img(195, 34, 8, SIDEBAR_BG, None, 0, SIDEBAR_BG), master=self.root
         )
@@ -334,7 +337,9 @@ class MySkydiveApp:
             self._nav_badge_imgs.append(badge_photo)
             cv.create_image(18, 17, image=badge_photo)
             tid = cv.create_text(39, 17, text=label, fill=FG, font=("Segoe UI", 10), anchor="w")
-            cv.bind("<Button-1>", lambda _e, k=key: self.show_tab(k))
+            cv.bind("<Enter>", lambda _e, k=key, c=cv, b=bg_id: c.itemconfigure(b, image=self._nav_pill_hover) if k != self._current_tab else None)
+            cv.bind("<Leave>", lambda _e, k=key, c=cv, b=bg_id: c.itemconfigure(b, image=self._nav_pill_active if k == self._current_tab else self._nav_pill_idle))
+            cv.bind("<ButtonPress-1>", lambda _e, k=key: self.show_tab(k))
             self._nav_canvases[key] = (cv, bg_id, tid)
 
         # Bottom sidebar footer card (like Muelle credit card)
@@ -385,28 +390,43 @@ class MySkydiveApp:
         status_lbl.pack(side="left")
         self._bind_drag(status_lbl)
 
-        # Rounded Start/End pill button
+        # Rounded Start/End pill button with instant pointer-down + hover feedback (apple-design §1)
         self._start_btn_img_on = ImageTk.PhotoImage(
             _round_rect_img(190, 38, 10, BLUE, None, 0, SIDEBAR_BG), master=self.root
         )
+        self._start_btn_img_hover = ImageTk.PhotoImage(
+            _round_rect_img(190, 38, 10, BLUE_HOVER, None, 0, SIDEBAR_BG), master=self.root
+        )
         self._start_btn_img_end = ImageTk.PhotoImage(
             _round_rect_img(190, 38, 10, "#FF453A", None, 0, SIDEBAR_BG), master=self.root
+        )
+        self._start_btn_img_end_hover = ImageTk.PhotoImage(
+            _round_rect_img(190, 38, 10, "#D70015", None, 0, SIDEBAR_BG), master=self.root
         )
         self.start_btn = tk.Canvas(footer, width=190, height=38, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
         self.start_btn.pack(side="right", padx=(8, 0))
         self._start_btn_bg = self.start_btn.create_image(0, 0, anchor="nw", image=self._start_btn_img_on)
         self._start_btn_txt = self.start_btn.create_text(95, 19, text="▶  Start My Skydive", fill="#FFFFFF", font=("Segoe UI", 10, "bold"))
-        self.start_btn.bind("<Button-1>", lambda _e: self.toggle_session())
+        self.start_btn.bind("<Enter>", lambda _e: self.start_btn.itemconfigure(self._start_btn_bg, image=self._start_btn_img_end_hover if self._active else self._start_btn_img_hover))
+        self.start_btn.bind("<Leave>", lambda _e: self._refresh_start_button())
+        self.start_btn.bind("<ButtonPress-1>", lambda _e: self.start_btn.coords(self._start_btn_txt, 95, 20))
+        self.start_btn.bind("<ButtonRelease-1>", lambda _e: (self.start_btn.coords(self._start_btn_txt, 95, 19), self.toggle_session()))
 
-        # Rounded Save pill button
+        # Rounded Save pill button with instant pointer-down + hover feedback
         self._save_btn_img = ImageTk.PhotoImage(
             _round_rect_img(78, 38, 10, INPUT_BG, DIVIDER, 1, SIDEBAR_BG), master=self.root
         )
+        self._save_btn_img_hover = ImageTk.PhotoImage(
+            _round_rect_img(78, 38, 10, "#46464B", "#525258", 1, SIDEBAR_BG), master=self.root
+        )
         save_cv = tk.Canvas(footer, width=78, height=38, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
         save_cv.pack(side="right")
-        save_cv.create_image(0, 0, anchor="nw", image=self._save_btn_img)
-        save_cv.create_text(39, 19, text="Save", fill=FG, font=("Segoe UI", 9, "bold"))
-        save_cv.bind("<Button-1>", lambda _e: self.save_from_form())
+        save_bg = save_cv.create_image(0, 0, anchor="nw", image=self._save_btn_img)
+        save_txt = save_cv.create_text(39, 19, text="Save", fill=FG, font=("Segoe UI", 9, "bold"))
+        save_cv.bind("<Enter>", lambda _e: save_cv.itemconfigure(save_bg, image=self._save_btn_img_hover))
+        save_cv.bind("<Leave>", lambda _e: save_cv.itemconfigure(save_bg, image=self._save_btn_img))
+        save_cv.bind("<ButtonPress-1>", lambda _e: save_cv.coords(save_txt, 39, 20))
+        save_cv.bind("<ButtonRelease-1>", lambda _e: (save_cv.coords(save_txt, 39, 19), self.save_from_form()))
 
     def _refresh_nav_styles(self) -> None:
         for key, (cv, bg_id, tid) in self._nav_canvases.items():
@@ -439,14 +459,14 @@ class MySkydiveApp:
         }
         builders.get(tab_key, self._render_general)()
 
-    # --- Reusable Muelle-style UI components ---
+    # --- Reusable Muelle/apple-design UI components ---
     def _section_title(self, title: str, subtitle: str = "") -> None:
-        t = tk.Label(self.content, text=title, fg=FG, bg=CONTENT_BG, font=("Segoe UI", 18, "bold"), anchor="w")
+        t = tk.Label(self.content, text=title, fg=FG, bg=CONTENT_BG, font=("Segoe UI", 20, "bold"), anchor="w")
         t.pack(fill="x")
         self._bind_drag(t)
         if subtitle:
             s = tk.Label(self.content, text=subtitle, fg=FG_MUTED, bg=CONTENT_BG, font=("Segoe UI", 9), anchor="w")
-            s.pack(fill="x", pady=(3, 14))
+            s.pack(fill="x", pady=(2, 14))
             self._bind_drag(s)
         else:
             tk.Frame(self.content, bg=CONTENT_BG, height=12).pack()
