@@ -361,6 +361,7 @@ class RealTimeLiveSession:
                 "of the target icon, profile card, or text box using a 0-1000 normalized grid "
                 "(x=0 is left edge, x=500 is middle horizontally, x=1000 is right edge; "
                 "y=0 is top edge, y=500 is middle vertically, y=1000 is bottom edge). "
+                "On Windows Desktop icons, ALWAYS use click_at with button='double' to open them (single click only selects a desktop icon). "
                 "Only say you clicked something after the tool returns ok=true."
             )
         )
