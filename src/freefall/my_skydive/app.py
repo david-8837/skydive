@@ -90,11 +90,11 @@ class MySkydiveApp:
         self.root = tk.Tk()
         self.root.title(APP_NAME)
         self.root.configure(bg=CONTENT_BG)
-        w, h = 920, 720
+        w, h = 920, 760
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
-        self.root.minsize(860, 660)
+        self.root.minsize(860, 740)
         _apply_dark_titlebar(self.root)
 
         # Apply custom mint-green cloud-cursor logo as window/taskbar icon
