@@ -85,16 +85,19 @@ class MySkydiveApp:
         self.root.resizable(False, False)
 
         # Position sleek floating pill at top center of the screen
-        panel_w, panel_h = 780, 118
+        panel_w, panel_h = 800, 136
         sw = self.root.winfo_screenwidth()
         x = max(0, (sw - panel_w) // 2)
-        self.root.geometry(f"{panel_w}x{panel_h}+{x}+14")
+        self.root.geometry(f"{panel_w}x{panel_h}+{x}+38")
 
         self.body = tk.Frame(self.root, bg=BG)
         self.body.pack(fill="both", expand=True, padx=1, pady=1)
 
         self.overlay = TeachOverlay(self.root, note_color=self.settings.note_text_color)
         self._build_panel()
+        self.root.update_idletasks()
+        needed_h = max(panel_h, self.body.winfo_reqheight() + 4)
+        self.root.geometry(f"{panel_w}x{needed_h}+{x}+38")
         self._bind_local_shortcuts()
         self._start_hotkeys()
 
