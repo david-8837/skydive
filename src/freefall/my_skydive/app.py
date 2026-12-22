@@ -227,31 +227,9 @@ class MySkydiveApp:
         self._instr_widget: tk.Text | None = None
 
         self._build_shell()
-        self._tab_anim_job = None
-        self.show_tab("general", animate=False)
+        self.show_tab("general")
         self._start_hotkeys()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
-        self._fade_window_in()
-
-    def _fade_window_in(self) -> None:
-        """Silky cubic ease-out fade-in when the app window opens."""
-        try:
-            self.root.attributes("-alpha", 0.0)
-        except Exception:
-            return
-
-        def _step(i: int = 0):
-            try:
-                if not self.root.winfo_exists():
-                    return
-                t = min(1.0, i / 8.0)
-                ease = 1.0 - (1.0 - t) ** 3
-                self.root.attributes("-alpha", ease)
-                if i < 8:
-                    self.root.after(16, lambda n=i + 1: _step(n))
-            except Exception:
-                pass
-        _step(0)
 
     def _start_drag(self, event) -> None:
         if self._maximized:
@@ -461,14 +439,7 @@ class MySkydiveApp:
             self.custom_instructions_text = self._instr_widget.get("1.0", "end").strip()
             self._instr_widget = None
 
-    def show_tab(self, tab_key: str, *, animate: bool = True) -> None:
-        if getattr(self, "_tab_anim_job", None) is not None:
-            try:
-                self.root.after_cancel(self._tab_anim_job)
-            except Exception:
-                pass
-            self._tab_anim_job = None
-
+    def show_tab(self, tab_key: str) -> None:
         self._sync_instructions_from_widget()
         self._current_tab = tab_key
         self._refresh_nav_styles()
@@ -487,30 +458,7 @@ class MySkydiveApp:
             "about": self._render_about,
         }
         builders.get(tab_key, self._render_general)()
-
-        if not animate:
-            self.content.pack_configure(padx=28, pady=(8, 12))
-            return
-
-        # Subtle interruptible center-out settle animation (smooth vertical ease-out glide)
-        total = 7
-        def _glide(step: int = 0):
-            try:
-                if not self.content.winfo_exists():
-                    self._tab_anim_job = None
-                    return
-                t = min(1.0, step / total)
-                ease = 1.0 - (1.0 - t) ** 3
-                pad_top = int(26 - 18 * ease)   # glides smoothly upward from +26 -> +8
-                pad_x = int(34 - 6 * ease)      # subtle horizontal settle from center
-                self.content.pack_configure(padx=pad_x, pady=(pad_top, 12))
-                if step < total:
-                    self._tab_anim_job = self.root.after(14, lambda s=step + 1: _glide(s))
-                else:
-                    self._tab_anim_job = None
-            except Exception:
-                self._tab_anim_job = None
-        _glide(0)
+        self.content.pack_configure(padx=28, pady=(8, 12))
 
     # --- Reusable Muelle/apple-design UI components ---
     def _section_title(self, title: str, subtitle: str = "") -> None:
@@ -560,7 +508,7 @@ class MySkydiveApp:
         row = tk.Frame(self.content, bg=CONTENT_BG)
         row.pack(fill="x", pady=(4, 8))
         n = max(1, len(options))
-        card_w = 296 if n == 2 else 194
+        card_w = 278 if n == 2 else 184
         card_h = 128
         entries: list[tuple[str, tk.Canvas, list[int], ImageTk.PhotoImage, ImageTk.PhotoImage]] = []
         self._card_groups[group_name] = entries
