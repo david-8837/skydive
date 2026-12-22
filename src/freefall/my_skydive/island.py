@@ -1,17 +1,17 @@
-"""Skydive-style ultra-clean rounded Dynamic Island for Windows.
+"""Skydive-style single liquid-morphing Dynamic Island for Windows.
 
-Visual design:
-- Custom glowing mint-green cloud-cursor logo overlapping the top edge of the pill
-- True 4x supersampled anti-aliased capsule pill (no boxy tkinter corners!)
-- Crisp status text ('Listening', 'Working', 'Paused', 'Thinking', 'Speaking')
-- Circular black Stop button with white rounded-square icon inside
-- Interactions:
-  * Click Stop circle       -> Stop & return to Settings
-  * Click status text       -> Pause / Resume
-  * Right-click pill/logo   -> Open Settings window
-  * Drag logo or pill       -> Move anywhere on screen
-  * Ctrl + Space            -> Toggle inline text box
-- Live black rounded speech bubble directly underneath for replies
+One unified capsule that fluidly expands and contracts with real spring physics:
+- Idle / Listening: compact frosted mint pill ('Listening' + circular Stop button)
+- Replying: the SAME pill fluidly expands wider/taller to display the live reply text
+- After reply: fluidly shrinks right back down to 'Listening'
+- Paused: soft amber compact pill ('Paused' + circular Stop button)
+
+Interactions:
+- Click black Stop circle  -> Stop & return to Settings
+- Click pill text area     -> Pause / Resume
+- Right-click pill or logo -> Open Settings window
+- Drag pill or logo        -> Move anywhere on screen
+- Ctrl + Space             -> Toggle inline text box
 """
 
 from __future__ import annotations
@@ -26,43 +26,90 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 TRANS_KEY = "#020304"
 LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
 
-# Soft frosted mint capsule matching the user's mint-green logo
-PILL_FILL = (204, 251, 241, 245)       # soft translucent mint
-PILL_FILL_PAUSED = (254, 243, 199, 245) # soft amber when paused
-PILL_BORDER = (153, 246, 228, 255)
+PILL_FILL = (204, 251, 241, 248)        # soft frosted mint
+PILL_FILL_PAUSED = (254, 243, 199, 248) # soft amber when paused
+PILL_BORDER = (110, 231, 183, 255)      # crisp mint edge
 PILL_BORDER_PAUSED = (252, 211, 77, 255)
 PILL_TEXT_HEX = "#0F172A"
-BUBBLE_BG = "#0A0A0A"
-BUBBLE_TEXT = "#FFFFFF"
-BLUE_CORE = "#10B981"
+ACCENT_HEX = "#10B981"
+
+COMPACT_W = 156
+COMPACT_H = 44
+MAX_EXPANDED_W = 460
 
 
-def _render_capsule_png(width: int, height: int, *, paused: bool = False) -> Image.Image:
-    """Render a crisp 4x supersampled rounded capsule with a circular black Stop button."""
-    scale = 4
-    W, H = width * scale, height * scale
+def _load_font(size_px: int, bold: bool = True):
+    candidates = ("segoeuib.ttf", "arialbd.ttf") if bold else ("segoeui.ttf", "arial.ttf")
+    for name in candidates:
+        try:
+            return ImageFont.truetype(name, size_px)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
+def _measure_reply(text: str, max_w: int = MAX_EXPANDED_W) -> tuple[int, int, list[str]]:
+    """Measure target capsule (width, height) and wrapped lines for `text`."""
+    clean = (text or "").strip()
+    if not clean:
+        return COMPACT_W, COMPACT_H, ["Listening"]
+    font = _load_font(15, bold=True)
+    dummy = Image.new("RGBA", (10, 10))
+    dd = ImageDraw.Draw(dummy)
+    # Reserve space on the left (padding) + right (Stop circle button)
+    pad_left = 22
+    stop_zone = 48
+    max_text_w = max(80, max_w - pad_left - stop_zone)
+
+    words = clean.split()
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        trial = f"{cur} {w}".strip()
+        bb = dd.textbbox((0, 0), trial, font=font)
+        if bb[2] - bb[0] <= max_text_w or not cur:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    lines = lines[:3]
+
+    widths = [dd.textbbox((0, 0), ln, font=font)[2] - dd.textbbox((0, 0), ln, font=font)[0] for ln in lines]
+    text_w = max(widths) if widths else 60
+    target_w = max(COMPACT_W, min(max_w, text_w + pad_left + stop_zone))
+    if len(lines) == 1:
+        target_h = COMPACT_H
+    else:
+        target_h = max(COMPACT_H, len(lines) * 20 + 20)
+    return int(target_w), int(target_h), lines
+
+
+def _render_morph_pill(width: int, height: int, *, paused: bool = False) -> Image.Image:
+    """Render a crisp 2x supersampled rounded capsule (fast enough for smooth 60fps morphing)."""
+    scale = 2
+    W, H = max(80, int(width)) * scale, max(36, int(height)) * scale
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
     fill = PILL_FILL_PAUSED if paused else PILL_FILL
     border = PILL_BORDER_PAUSED if paused else PILL_BORDER
+    radius = min(H // 2 - 2, 26 * scale)
     d.rounded_rectangle(
         (2, 2, W - 3, H - 3),
-        radius=(H - 4) // 2,
+        radius=radius,
         fill=fill,
         outline=border,
         width=scale,
     )
 
-    # Circular black Stop button on the right
-    btn_d = H - 14 * scale
+    # Circular black Stop button pinned smoothly to the right edge
+    btn_d = 30 * scale
     bx1 = W - btn_d - 7 * scale
     by1 = (H - btn_d) // 2
-    bx2 = bx1 + btn_d
-    by2 = by1 + btn_d
-    d.ellipse((bx1, by1, bx2, by2), fill=(10, 10, 10, 255))
+    d.ellipse((bx1, by1, bx1 + btn_d, by1 + btn_d), fill=(10, 10, 10, 255))
 
-    # White rounded square inside the Stop button
     sq = int(btn_d * 0.38)
     sx1 = bx1 + (btn_d - sq) // 2
     sy1 = by1 + (btn_d - sq) // 2
@@ -71,79 +118,11 @@ def _render_capsule_png(width: int, height: int, *, paused: bool = False) -> Ima
         radius=max(2, sq // 4),
         fill=(255, 255, 255, 255),
     )
-
-    return img.resize((width, height), Image.Resampling.LANCZOS)
-
-
-def _render_reply_pill(text: str, max_width: int = 360) -> tuple[Image.Image, int, int]:
-    """Render a crisp 4x supersampled black rounded pill bubble with wrapped white text."""
-    scale = 3
-    try:
-        font = ImageFont.truetype("segoeuib.ttf", 13 * scale)
-    except Exception:
-        try:
-            font = ImageFont.truetype("arialbd.ttf", 13 * scale)
-        except Exception:
-            font = ImageFont.load_default()
-
-    # Simple word wrap measured against max_width
-    dummy = Image.new("RGBA", (10, 10))
-    dd = ImageDraw.Draw(dummy)
-    pad_x = 18 * scale
-    pad_y = 9 * scale
-    max_text_w = (max_width * scale) - 2 * pad_x
-
-    words = (text or "").split()
-    lines: list[str] = []
-    cur = ""
-    for word in words:
-        trial = f"{cur} {word}".strip()
-        bbox = dd.textbbox((0, 0), trial, font=font)
-        if bbox[2] - bbox[0] <= max_text_w or not cur:
-            cur = trial
-        else:
-            lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    if not lines:
-        lines = [""]
-    lines = lines[:3]  # keep pill compact
-
-    line_sizes = [dd.textbbox((0, 0), ln, font=font) for ln in lines]
-    text_w = max((b[2] - b[0]) for b in line_sizes)
-    line_h = max(18 * scale, max((b[3] - b[1]) for b in line_sizes) + 6 * scale)
-    text_h = line_h * len(lines)
-
-    W = max(84 * scale, text_w + 2 * pad_x)
-    H = text_h + 2 * pad_y - 4 * scale
-    radius = H // 2 if len(lines) == 1 else min(22 * scale, H // 2)
-
-    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle(
-        (2, 2, W - 3, H - 3),
-        radius=radius,
-        fill=(10, 12, 14, 245),
-        outline=(52, 211, 153, 70),  # subtle mint-green hairline glow
-        width=scale,
-    )
-
-    y_cursor = (H - text_h) // 2 + 2 * scale
-    for ln, b in zip(lines, line_sizes):
-        lw = b[2] - b[0]
-        lx = (W - lw) // 2 - b[0]
-        ly = y_cursor - b[1]
-        d.text((lx, ly), ln, font=font, fill=(255, 255, 255, 255))
-        y_cursor += line_h
-
-    out_w = max(1, W // scale)
-    out_h = max(1, H // scale)
-    return img.resize((out_w, out_h), Image.Resampling.LANCZOS), out_w, out_h
+    return img.resize((max(80, int(width)), max(36, int(height))), Image.Resampling.BILINEAR)
 
 
 class DynamicIsland:
-    """Ultra-clean capsule Dynamic Island with overlapping logo, circular Stop, and reply bubble."""
+    """Single liquid-morphing Dynamic Island with real spring physics."""
 
     def __init__(
         self,
@@ -166,102 +145,153 @@ class DynamicIsland:
         self.win.attributes("-transparentcolor", TRANS_KEY)
         self.win.configure(bg=TRANS_KEY)
 
-        self._w = 420
-        self._h = 220
+        self._w = 500
+        self._h = 200
         sw = self.win.winfo_screenwidth()
         x = max(0, (sw - self._w) // 2)
         self.win.geometry(f"{self._w}x{self._h}+{x}+18")
 
         self.cx = self._w // 2
-        self._pill_w = 148
-        self._pill_h = 44
-        self._pill_y = 84  # logo overlaps the top edge of the capsule!
+        self._pill_top = 64  # logo softly overlaps top edge of the pill!
 
-        self._drag_origin = (0, 0)
-        self._drag_moved = False
+        # Spring physics state (smooth liquid width & height morphing)
+        self._cur_w = float(COMPACT_W)
+        self._cur_h = float(COMPACT_H)
+        self._vel_w = 0.0
+        self._vel_h = 0.0
+        self._target_w = float(COMPACT_W)
+        self._target_h = float(COMPACT_H)
+        self._last_rendered_size = (0, 0, False)
+
+        self._display_text = "Listening"
         self._status = "Listening"
         self._paused = False
+        self._showing_reply = False
         self._pulse_phase = 0.0
+        self._drag_origin = (0, 0)
+        self._drag_moved = False
         self._anim_job = None
-        self._bubble_hide_job = None
-        self._bubble_anim_job = None
-        self._bubble_img = None
-        self._bubble_item = None
-        self._bubble_text = ""
-        self._bubble_y_offset = 0.0
+        self._reply_hide_job = None
         self._input_visible = False
 
         self.canvas = tk.Canvas(self.win, width=self._w, height=self._h, bg=TRANS_KEY, highlightthickness=0)
         self.canvas.pack()
 
-        # Pre-render smooth anti-aliased capsule backgrounds (active + paused)
-        self._pill_img_active = ImageTk.PhotoImage(_render_capsule_png(self._pill_w, self._pill_h, paused=False), master=self.win)
-        self._pill_img_paused = ImageTk.PhotoImage(_render_capsule_png(self._pill_w, self._pill_h, paused=True), master=self.win)
-
-        # Single crisp high-res mint-green cloud-cursor logo (no stepped big-small resizing!)
+        # Single crisp high-res mint-green cloud-cursor logo
         self._logo_img = None
         if LOGO_PATH.exists():
             try:
                 base_im = Image.open(LOGO_PATH).convert("RGBA")
-                resized = base_im.resize((78, 78), Image.Resampling.LANCZOS)
-                self._logo_img = ImageTk.PhotoImage(resized, master=self.win)
+                self._logo_img = ImageTk.PhotoImage(base_im.resize((78, 78), Image.Resampling.LANCZOS), master=self.win)
             except Exception:
                 self._logo_img = None
 
-        # Draw capsule behind logo so the cloud-cursor logo softly overlaps the pill top edge
-        self._pill_item = self.canvas.create_image(
-            self.cx, self._pill_y, image=self._pill_img_active, tags="pill"
-        )
-        self._status_item = self.canvas.create_text(
-            self.cx - 18, self._pill_y,
+        self._pill_photo = None
+        self._pill_item = self.canvas.create_image(self.cx, self._pill_top + COMPACT_H // 2, tags="pill")
+        self._text_item = self.canvas.create_text(
+            self.cx - 18,
+            self._pill_top + COMPACT_H // 2,
             text="Listening",
             fill=PILL_TEXT_HEX,
             font=("Segoe UI", 11, "bold"),
+            justify="left",
             tags="pill_text",
         )
         self._badge_item = None
+        self._render_current_pill()
         self._draw_badge()
 
-        # Event bindings on canvas
+        # Canvas mouse interactions
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Button-3>", lambda _e: self.on_open_settings())
 
-        # Live black speech reply bubble (hidden until a reply arrives)
-        self.bubble = tk.Label(
-            self.win, text="", bg=BUBBLE_BG, fg=BUBBLE_TEXT,
-            font=("Segoe UI", 10, "bold"), padx=16, pady=7,
-            wraplength=360, justify="center"
-        )
-
-        # Optional compact inline text box (toggled by Ctrl+Space)
-        self.input_frame = tk.Frame(self.win, bg=BUBBLE_BG, padx=8, pady=5)
+        # Optional inline text input (toggled by Ctrl+Space)
+        self.input_frame = tk.Frame(self.win, bg="#0F172A", padx=8, pady=5)
         self.entry = tk.Entry(
             self.input_frame, bg="#1E293B", fg="#FFFFFF", insertbackground="#FFFFFF",
-            relief="flat", font=("Segoe UI", 10), width=28
+            relief="flat", font=("Segoe UI", 10), width=30
         )
         self.entry.pack(side="left", ipady=3, padx=(0, 6))
         self.entry.bind("<Return>", self._submit_text)
         tk.Button(
             self.input_frame, text="Send", command=self._submit_text,
-            bg=BLUE_CORE, fg="#FFFFFF", relief="flat", padx=10, pady=2,
+            bg=ACCENT_HEX, fg="#FFFFFF", relief="flat", padx=10, pady=2,
             font=("Segoe UI", 9, "bold"), cursor="hand2"
         ).pack(side="left")
 
         self.win.withdraw()
 
     def _draw_badge(self) -> None:
-        cy = 44  # sits nicely overlapping the top edge of the pill
+        cy = 44
         if self._badge_item is not None:
             self.canvas.delete(self._badge_item)
         if self._logo_img is not None:
             self._badge_item = self.canvas.create_image(self.cx, cy, image=self._logo_img, tags="badge")
+        else:
+            r = 28
+            self._badge_item = self.canvas.create_oval(self.cx - r, cy - r, self.cx + r, cy + r, fill="#34D399", outline="", tags="badge")
+
+    def _render_current_pill(self) -> None:
+        iw = max(COMPACT_W, int(round(self._cur_w)))
+        ih = max(COMPACT_H, int(round(self._cur_h)))
+        cy = self._pill_top + ih // 2
+        if (iw, ih, self._paused) != self._last_rendered_size:
+            self._pill_photo = ImageTk.PhotoImage(_render_morph_pill(iw, ih, paused=self._paused), master=self.win)
+            self.canvas.itemconfigure(self._pill_item, image=self._pill_photo)
+            self.canvas.coords(self._pill_item, self.cx, cy)
+            self._last_rendered_size = (iw, ih, self._paused)
+
+        # Keep text nicely centered inside the left zone (leaving room for the Stop button)
+        text_x = self.cx - 18
+        if self._showing_reply and self._cur_w > COMPACT_W + 24:
+            text_x = self.cx - (iw // 2) + 22
+            self.canvas.itemconfigure(self._text_item, anchor="w", font=("Segoe UI", 10, "bold"))
+        else:
+            self.canvas.itemconfigure(self._text_item, anchor="center", font=("Segoe UI", 11, "bold"))
+        self.canvas.coords(self._text_item, text_x, cy)
+        self.canvas.itemconfigure(self._text_item, text=self._display_text)
+        if self._badge_item is not None:
+            self.canvas.tag_raise(self._badge_item)
+
+    def _animate(self) -> None:
+        if not self.win.winfo_exists() or self.win.state() == "withdrawn":
+            self._anim_job = None
             return
-        r = 28
-        self._badge_item = self.canvas.create_oval(
-            self.cx - r, cy - r, self.cx + r, cy + r, fill="#34D399", outline="", tags="badge"
-        )
+
+        # Under-damped liquid spring physics (slight organic bounce on expand/contract!)
+        dt = 0.016
+        stiffness = 190.0
+        damping = 18.0
+
+        force_w = (self._target_w - self._cur_w) * stiffness - self._vel_w * damping
+        force_h = (self._target_h - self._cur_h) * stiffness - self._vel_h * damping
+        self._vel_w += force_w * dt
+        self._vel_h += force_h * dt
+        self._cur_w += self._vel_w * dt
+        self._cur_h += self._vel_h * dt
+
+        # Snap cleanly once settled
+        if abs(self._target_w - self._cur_w) < 0.4 and abs(self._vel_w) < 1.0:
+            self._cur_w = self._target_w
+            self._vel_w = 0.0
+        if abs(self._target_h - self._cur_h) < 0.4 and abs(self._vel_h) < 1.0:
+            self._cur_h = self._target_h
+            self._vel_h = 0.0
+
+        self._render_current_pill()
+
+        # Silky 60fps gentle vertical float for logo
+        if self._badge_item is not None:
+            if self._paused or self._status == "Paused":
+                self.canvas.coords(self._badge_item, self.cx, 44)
+            else:
+                self._pulse_phase += 0.08
+                speed = 1.6 if self._showing_reply or self._status in ("Speaking", "Thinking", "Working") else 1.0
+                self.canvas.coords(self._badge_item, self.cx, 44 + math.sin(self._pulse_phase * speed) * 2.2)
+
+        self._anim_job = self.win.after(16, self._animate)
 
     def _on_press(self, event) -> None:
         self._drag_origin = (event.x, event.y)
@@ -279,30 +309,15 @@ class DynamicIsland:
     def _on_release(self, event) -> None:
         if self._drag_moved:
             return
-        # Check if user clicked inside the circular black Stop button on the right of the pill
-        pill_right = self.cx + self._pill_w // 2
-        pill_top = self._pill_y - self._pill_h // 2
-        pill_bot = self._pill_y + self._pill_h // 2
+        pill_right = self.cx + int(self._cur_w) // 2
+        pill_left = self.cx - int(self._cur_w) // 2
+        pill_top = self._pill_top
+        pill_bot = self._pill_top + int(self._cur_h)
         if pill_top <= event.y <= pill_bot:
-            if (pill_right - 40) <= event.x <= pill_right:
+            if (pill_right - 44) <= event.x <= pill_right:
                 self.on_stop()
-            elif (self.cx - self._pill_w // 2) <= event.x < (pill_right - 40):
+            elif pill_left <= event.x < (pill_right - 44):
                 self.on_toggle_pause()
-
-    def _animate(self) -> None:
-        if not self.win.winfo_exists() or self.win.state() == "withdrawn":
-            self._anim_job = None
-            return
-        if self._badge_item is not None:
-            if self._paused or self._status == "Paused":
-                self.canvas.coords(self._badge_item, self.cx, 44)
-            else:
-                # Silky 60fps gentle vertical float (+/- 2.2 px) — zero resizing, zero lag!
-                self._pulse_phase += 0.08
-                speed = 1.6 if self._status in ("Speaking", "Thinking") or self._status == "Working" else 1.0
-                offset_y = math.sin(self._pulse_phase * speed) * 2.2
-                self.canvas.coords(self._badge_item, self.cx, 44 + offset_y)
-        self._anim_job = self.win.after(16, self._animate)
 
     def show(self) -> None:
         self.win.deiconify()
@@ -321,100 +336,45 @@ class DynamicIsland:
         self.win.withdraw()
 
     def set_status(self, status: str) -> None:
-        # Keep the minimal pill text short & clean like 'Working', 'Listening', 'Paused'
         display = "Working" if status.startswith("Doing:") else status
         self._status = display
         self._paused = display == "Paused"
-        self.canvas.itemconfigure(self._pill_item, image=self._pill_img_paused if self._paused else self._pill_img_active)
-        self.canvas.itemconfigure(self._status_item, text=display)
+        if not self._showing_reply or self._paused:
+            self._showing_reply = False
+            self._display_text = display
+            self._target_w = float(COMPACT_W)
+            self._target_h = float(COMPACT_H)
 
-    def _animate_bubble_in(self, step: int = 0) -> None:
-        if not self._bubble_item:
-            return
-        total = 8
-        t = min(1.0, step / total)
-        # Smooth cubic ease-out slide up (starts 14px lower, glides smoothly into place)
-        ease = 1.0 - (1.0 - t) ** 3
-        target_y = self._pill_y + 52
-        cur_y = target_y + (1.0 - ease) * 14.0
-        self.canvas.coords(self._bubble_item, self.cx, cur_y)
-        if step < total:
-            self._bubble_anim_job = self.win.after(18, lambda s=step + 1: self._animate_bubble_in(s))
-        else:
-            self._bubble_anim_job = None
-
-    def show_reply(self, text: str, auto_hide_ms: int = 8000) -> None:
+    def show_reply(self, text: str, auto_hide_ms: int = 7000) -> None:
         clean = (text or "").strip()
         if not clean:
             return
-        first_show = self._bubble_item is None
-        self._bubble_text = clean[:180]
-        pil_img, _bw, _bh = _render_reply_pill(self._bubble_text, max_width=380)
-        self._bubble_img = ImageTk.PhotoImage(pil_img, master=self.win)
-        target_y = self._pill_y + 52
-        if self._bubble_item is None:
-            self._bubble_item = self.canvas.create_image(
-                self.cx, target_y + 14.0, image=self._bubble_img, tags="reply_pill"
-            )
-        else:
-            self.canvas.itemconfigure(self._bubble_item, image=self._bubble_img)
-            self.canvas.coords(self._bubble_item, self.cx, target_y)
+        tw, th, lines = _measure_reply(clean[:180], max_w=MAX_EXPANDED_W)
+        self._showing_reply = True
+        self._display_text = "\n".join(lines)
+        self._target_w = float(tw)
+        self._target_h = float(th)
 
-        if first_show:
-            if self._bubble_anim_job:
-                try:
-                    self.win.after_cancel(self._bubble_anim_job)
-                except Exception:
-                    pass
-            self._animate_bubble_in(0)
-
-        if self._bubble_hide_job:
+        if self._reply_hide_job:
             try:
-                self.win.after_cancel(self._bubble_hide_job)
+                self.win.after_cancel(self._reply_hide_job)
             except Exception:
                 pass
         if auto_hide_ms > 0:
-            self._bubble_hide_job = self.win.after(auto_hide_ms, self.hide_reply)
-
-    def _animate_bubble_out(self, step: int = 0) -> None:
-        if not self._bubble_item:
-            return
-        total = 6
-        t = min(1.0, step / total)
-        ease = t ** 2
-        start_y = self._pill_y + 52
-        self.canvas.coords(self._bubble_item, self.cx, start_y + ease * 14.0)
-        if step < total:
-            self._bubble_anim_job = self.win.after(16, lambda s=step + 1: self._animate_bubble_out(s))
-        else:
-            self.canvas.delete(self._bubble_item)
-            self._bubble_item = None
-            self._bubble_img = None
-            self._bubble_text = ""
-            self._bubble_anim_job = None
+            self._reply_hide_job = self.win.after(auto_hide_ms, self.hide_reply)
 
     def hide_reply(self) -> None:
-        if self._bubble_hide_job:
-            try:
-                self.win.after_cancel(self._bubble_hide_job)
-            except Exception:
-                pass
-            self._bubble_hide_job = None
-        if self._bubble_anim_job:
-            try:
-                self.win.after_cancel(self._bubble_anim_job)
-            except Exception:
-                pass
-            self._bubble_anim_job = None
-        if self._bubble_item is not None:
-            self._animate_bubble_out(0)
+        self._reply_hide_job = None
+        self._showing_reply = False
+        self._display_text = "Paused" if self._paused else (self._status or "Listening")
+        self._target_w = float(COMPACT_W)
+        self._target_h = float(COMPACT_H)
 
     def toggle_input(self) -> None:
         self.show()
         self._input_visible = not self._input_visible
         if self._input_visible:
-            self.hide_reply()
-            self.input_frame.place(x=self.cx, y=self._pill_y + 32, anchor="n")
+            self.input_frame.place(x=self.cx, y=self._pill_top + int(self._cur_h) + 10, anchor="n")
             self.entry.focus_force()
         else:
             self.input_frame.place_forget()
