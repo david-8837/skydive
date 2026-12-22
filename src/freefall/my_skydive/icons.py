@@ -77,6 +77,10 @@ def make_sidebar_badge(key: str, color: str, size: int = 24) -> Image.Image:
         d.ellipse((c - 5.2 * s, c - 5.2 * s, c + 5.2 * s, c + 5.2 * s), outline=white, width=int(1.4 * s))
         d.ellipse((c - 1.0 * s, c - 3.2 * s, c + 1.0 * s, c - 1.2 * s), fill=white)
         d.rounded_rectangle((c - 0.9 * s, c - 0.2 * s, c + 0.9 * s, c + 3.4 * s), radius=int(0.5 * s), fill=white)
+    elif key == "profile":
+        # Clean user silhouette icon
+        d.ellipse((c - 2.6 * s, c - 5.2 * s, c + 2.6 * s, c + 0.0 * s), fill=white)
+        d.pieslice((c - 5.2 * s, c + 0.6 * s, c + 5.2 * s, c + 10.2 * s), start=180, end=360, fill=white)
 
     return img.resize((size, size), Image.Resampling.LANCZOS)
 

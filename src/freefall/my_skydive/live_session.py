@@ -29,7 +29,7 @@ from ..providers.gemini_live import (
 )
 from .executor import ActionOp, execute_actions, norm_to_screen
 from .overlay import DrawOp
-from .runner import capture_screen_jpeg, requires_confirmation
+from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
 
 MIC_SAMPLE_RATE = 16_000
@@ -420,6 +420,7 @@ class RealTimeLiveSession:
                 "Only say you clicked something after the tool returns ok=true."
             )
         )
+        profile_block = build_profile_block(self.settings)
         setup_msg = build_setup_message(
             self.model,
             cfg,
@@ -429,6 +430,7 @@ class RealTimeLiveSession:
                 "Always reply in English unless the user asks for another language. "
                 "Keep spoken replies short (1-2 sentences). "
                 + mode_guidance
+                + (f"\n\n{profile_block}" if profile_block else "")
                 + (
                     f"\n\nUser custom instructions:\n{self.settings.custom_instructions.strip()}"
                     if self.settings.custom_instructions.strip()

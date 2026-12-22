@@ -77,6 +77,20 @@ def capture_screen_jpeg(max_width: int = 1280, quality: int = 75) -> tuple[Frame
     return frame, elapsed_ms
 
 
+def build_profile_block(settings: AppSettings) -> str:
+    """Format the user's saved profile for injection into AI system prompts."""
+    lines = []
+    if settings.user_name:
+        lines.append(f"Name: {settings.user_name}")
+    if settings.user_role:
+        lines.append(f"Role / what they do: {settings.user_role}")
+    if settings.user_bio:
+        lines.append(f"About & preferences: {settings.user_bio}")
+    if not lines:
+        return ""
+    return "USER PROFILE (remember and use naturally):\n" + "\n".join(lines)
+
+
 def build_system_prompt(settings: AppSettings) -> str:
     base = (
         "You are My Skydive, a helpful Windows desktop assistant built on Freefall. "
@@ -115,6 +129,9 @@ def build_system_prompt(settings: AppSettings) -> str:
             "Do 1-3 actions per turn, then wait to see the updated screen. "
             "If the task is already finished, output only: done \"...\""
         )
+    profile = build_profile_block(settings)
+    if profile:
+        base += f"\n\n{profile}"
     if settings.custom_instructions.strip():
         base += f"\n\nUSER CUSTOM INSTRUCTIONS (always follow):\n{settings.custom_instructions.strip()}"
     return base

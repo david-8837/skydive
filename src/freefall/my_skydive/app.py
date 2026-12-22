@@ -42,6 +42,7 @@ GREEN = "#30D158"
 AMBER = "#FFD60A"
 
 NAV_ITEMS = (
+    ("profile", "Profile", "#5E5CE6", "👤"),
     ("general", "General", "#0A84FF", "⚡"),
     ("model", "Model & Speed", "#BF5AF2", "🧠"),
     ("island", "Island", "#FF375F", "☁"),
@@ -209,6 +210,10 @@ class MySkydiveApp:
         self.private_var = tk.StringVar(value=self.settings.private_app)
         self.color_var = tk.StringVar(value=self.settings.note_text_color)
         self.new_key_var = tk.StringVar(value="")
+        self.user_name_var = tk.StringVar(value=self.settings.user_name)
+        self.user_role_var = tk.StringVar(value=self.settings.user_role)
+        self.user_bio_text = self.settings.user_bio
+        self._bio_widget: tk.Text | None = None
         self.custom_instructions_text = self.settings.custom_instructions
         self.status_var = tk.StringVar(value="Ready to launch")
 
@@ -438,6 +443,9 @@ class MySkydiveApp:
         if self._instr_widget is not None and self._instr_widget.winfo_exists():
             self.custom_instructions_text = self._instr_widget.get("1.0", "end").strip()
             self._instr_widget = None
+        if self._bio_widget is not None and self._bio_widget.winfo_exists():
+            self.user_bio_text = self._bio_widget.get("1.0", "end").strip()
+            self._bio_widget = None
 
     def show_tab(self, tab_key: str) -> None:
         self._sync_instructions_from_widget()
@@ -449,6 +457,7 @@ class MySkydiveApp:
             child.destroy()
 
         builders = {
+            "profile": self._render_profile,
             "general": self._render_general,
             "model": self._render_model,
             "island": self._render_island,
@@ -459,6 +468,35 @@ class MySkydiveApp:
         }
         builders.get(tab_key, self._render_general)()
         self.content.pack_configure(padx=28, pady=(8, 12))
+
+    def _render_profile(self) -> None:
+        self._section_title("Your Profile", "Tell My Skydive about yourself so it remembers your name and preferences.")
+
+        box = self._group_box("Personal info")
+        self._setting_row(
+            box, "Your name",
+            lambda f: self._rounded_entry(f, self.user_name_var),
+            divider_after=True,
+        )
+        self._setting_row(
+            box, "Role / what you do",
+            lambda f: self._rounded_entry(f, self.user_role_var),
+        )
+
+        bbox = self._group_box("About you & preferences")
+        self._bio_widget = tk.Text(
+            bbox, height=7, bg=INPUT_BG, fg=FG, insertbackground=FG,
+            relief="flat", font=("Segoe UI", 10), padx=10, pady=8, wrap="word"
+        )
+        self._bio_widget.pack(fill="both", expand=True)
+        self._bio_widget.insert("1.0", self.user_bio_text)
+
+        hint = self._group_box("How this is used")
+        tk.Label(
+            hint,
+            text="Stored privately outside the project folder (%USERPROFILE%\\.my-skydive\\settings.json) and included when talking to your chosen AI model so it knows your name, favorite apps, and preferences.",
+            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x")
 
     # --- Reusable Muelle/apple-design UI components ---
     def _section_title(self, title: str, subtitle: str = "") -> None:
@@ -963,6 +1001,9 @@ class MySkydiveApp:
         self.settings.private_app = self.private_var.get().strip()
         self.settings.note_text_color = self.color_var.get().strip() or "#FFD60A"
         self.settings.custom_instructions = self.custom_instructions_text
+        self.settings.user_name = self.user_name_var.get().strip()
+        self.settings.user_role = self.user_role_var.get().strip()
+        self.settings.user_bio = self.user_bio_text
         save_settings(self.settings)
 
         if self.new_key_var.get().strip():

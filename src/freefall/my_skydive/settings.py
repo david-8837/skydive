@@ -93,6 +93,9 @@ class AppSettings:
     private_app: str = ""
     muted: bool = False
     consent_accepted_providers: list[str] = field(default_factory=list)
+    user_name: str = ""
+    user_role: str = ""
+    user_bio: str = ""
 
     def normalized(self) -> "AppSettings":
         if self.provider not in VALID_PROVIDERS:
@@ -116,6 +119,9 @@ class AppSettings:
             self.note_text_color = "#FFD60A"
         self.private_app = (self.private_app or "").strip()
         self.custom_instructions = (self.custom_instructions or "").strip()
+        self.user_name = (self.user_name or "").strip()
+        self.user_role = (self.user_role or "").strip()
+        self.user_bio = (self.user_bio or "").strip()
         self.consent_accepted_providers = list(dict.fromkeys(self.consent_accepted_providers))
         return self
 

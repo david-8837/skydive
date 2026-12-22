@@ -262,3 +262,24 @@ def test_live_tools_respect_mode_and_safety():
     res = sess._execute_tool_call("open_app", {"name": "notepad"})
     assert res["ok"] is False
     assert "draw-only" in res["error"]
+
+
+def test_user_profile_persists_and_injects_into_prompt(tmp_path):
+    from freefall.my_skydive.runner import build_profile_block
+
+    p = tmp_path / "settings.json"
+    s = AppSettings(
+        user_name="Thongam David",
+        user_role="Designer",
+        user_bio="Uses Chrome profile Thongam David. Prefers concise English replies.",
+    )
+    save_settings(s, path=p)
+    loaded = load_settings(path=p)
+    assert loaded.user_name == "Thongam David"
+    assert loaded.user_role == "Designer"
+    assert "Thongam David" in loaded.user_bio
+
+    block = build_profile_block(loaded)
+    assert "Name: Thongam David" in block
+    prompt = build_system_prompt(loaded)
+    assert "Name: Thongam David" in prompt
