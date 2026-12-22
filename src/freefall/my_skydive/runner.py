@@ -1,0 +1,211 @@
+"""Agent runner connecting My Skydive GUI to Freefall providers & safety."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Sequence
+
+from ..config import Config
+from ..providers import get_provider
+from ..providers.base import Frame, Message, ProviderError
+from ..providers.gemini import GeminiProvider
+from .overlay import DrawOp, parse_teach_commands
+from .settings import AppSettings, get_api_key
+
+# Never weaken or remove these confirmation rules.
+SENSITIVE_PATTERNS = (
+    re.compile(r"\b(send|email|reply|post|tweet|publish|submit)\b", re.I),
+    re.compile(r"\b(delete|remove|trash|erase|drop|format|uninstall|rm\s+-rf|del\s+)\b", re.I),
+    re.compile(r"\b(buy|purchase|pay|checkout|order|transfer|subscribe|card|billing)\b", re.I),
+    re.compile(r"\b(password|passcode|secret|token|credential|api[_\s-]?key|login|sign\s*in)\b", re.I),
+)
+
+
+def requires_confirmation(text: str) -> str | None:
+    """Return a short reason if a request or command touches sensitive actions."""
+    for pat in SENSITIVE_PATTERNS:
+        m = pat.search(text or "")
+        if m:
+            return f"This involves a sensitive action ('{m.group(0)}'). Please confirm first."
+    return None
+
+
+@dataclass
+class RunTiming:
+    capture_ms: float = 0.0
+    model_ms: float = 0.0
+    total_ms: float = 0.0
+
+
+@dataclass
+class RunResult:
+    ok: bool
+    reply: str
+    draw_ops: list[DrawOp] = field(default_factory=list)
+    timing: RunTiming = field(default_factory=RunTiming)
+    error: str = ""
+    blocked_by_stop: bool = False
+    mode_used: str = "screenshot"
+
+
+def capture_screen_jpeg(max_width: int = 1280, quality: int = 75) -> tuple[Frame, float]:
+    """Capture the primary screen via mss and JPEG-encode it. Returns (Frame, elapsed_ms)."""
+    import mss
+    from PIL import Image
+
+    t0 = time.perf_counter()
+    with mss.mss() as sct:
+        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        raw = sct.grab(mon)
+        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+        orig_w, orig_h = img.size
+        if orig_w > max_width:
+            scale = max_width / float(orig_w)
+            img = img.resize((max_width, max(1, int(orig_h * scale))), Image.Resampling.BILINEAR)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality)
+        data = buf.getvalue()
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    frame = Frame(jpeg=data, width=img.size[0], height=img.size[1], seq=1, ts_mono=time.monotonic())
+    return frame, elapsed_ms
+
+
+def build_system_prompt(settings: AppSettings) -> str:
+    base = (
+        "You are My Skydive, a helpful Windows desktop assistant built on Freefall. "
+        "Keep answers concise, clear, and safe."
+    )
+    if settings.mode == "show_me":
+        base += (
+            "\n\nMODE: SHOW ME HOW (Teach mode). "
+            "You MUST ONLY guide the user visually by outputting overlay draw lines and a brief explanation. "
+            "NEVER ask to click, type, send, or delete anything directly. "
+            "Allowed draw commands (one per line):\n"
+            "  arrow X1 Y1 X2 Y2\n"
+            "  circle X Y R\n"
+            "  box X Y W H\n"
+            '  point X Y "label"\n'
+            '  note X Y "short note"\n'
+            "  clear"
+        )
+    else:
+        base += (
+            "\n\nMODE: DO IT FOR ME. "
+            "Describe the exact safe step(s) for the current screen in short plain words. "
+            "Always pause before sending messages, deleting files, buying, paying, or entering passwords."
+        )
+    if settings.custom_instructions.strip():
+        base += f"\n\nUSER CUSTOM INSTRUCTIONS (always follow):\n{settings.custom_instructions.strip()}"
+    return base
+
+
+def build_provider(settings: AppSettings):
+    """Build a Freefall provider from AppSettings using external keys only."""
+    p = settings.provider
+    model = settings.model
+    key = get_api_key(p)
+    if p == "gemini":
+        # Map Model Speed setting to Gemini thinking config
+        thinking = "auto"
+        if settings.model_speed == "Fastest":
+            thinking = {"thinkingBudget": 0} if "2." in model else {"thinkingLevel": "minimal"}
+        return GeminiProvider(
+            model=model,
+            api_key=key,
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            thinking=thinking,
+        )
+    return get_provider(settings.provider_spec(), Config())
+
+
+async def _run_async(
+    request_text: str,
+    settings: AppSettings,
+    *,
+    is_stopped: Callable[[], bool],
+    capture_frame: bool = True,
+    provider_override=None,
+) -> RunResult:
+    t_total = time.perf_counter()
+    timing = RunTiming()
+    images: Sequence[Frame] = ()
+
+    if is_stopped():
+        return RunResult(ok=False, reply="", blocked_by_stop=True)
+
+    if capture_frame and settings.provider != "fake":
+        try:
+            frame, timing.capture_ms = capture_screen_jpeg()
+            images = (frame,)
+        except Exception:
+            images = ()
+
+    if is_stopped():
+        return RunResult(ok=False, reply="", timing=timing, blocked_by_stop=True)
+
+    provider = provider_override or build_provider(settings)
+    messages = [
+        Message(role="system", content=build_system_prompt(settings)),
+        Message(role="user", content=request_text),
+    ]
+
+    t_model = time.perf_counter()
+    chunks: list[str] = []
+    try:
+        async for chunk in provider.stream(messages, images=images, max_tokens=256):
+            if is_stopped():
+                timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+                timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+                return RunResult(ok=False, reply="".join(chunks), timing=timing, blocked_by_stop=True)
+            chunks.append(chunk)
+    except ProviderError as exc:
+        timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+        timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+        return RunResult(ok=False, reply="", timing=timing, error=str(exc))
+    except Exception as exc:
+        timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+        timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+        return RunResult(ok=False, reply="", timing=timing, error=f"Error: {exc}")
+
+    timing.model_ms = (time.perf_counter() - t_model) * 1000.0
+    reply = "".join(chunks).strip()
+    draw_ops = parse_teach_commands(reply) if settings.mode == "show_me" else []
+
+    # Respect action speed pacing setting between steps
+    delay = settings.action_delay_s()
+    if delay > 0 and not is_stopped():
+        await asyncio.sleep(min(delay, 0.25))
+
+    timing.total_ms = (time.perf_counter() - t_total) * 1000.0
+    return RunResult(
+        ok=True,
+        reply=reply,
+        draw_ops=draw_ops,
+        timing=timing,
+        mode_used=settings.stream_mode,
+    )
+
+
+def run_request(
+    request_text: str,
+    settings: AppSettings,
+    *,
+    is_stopped: Callable[[], bool] | None = None,
+    capture_frame: bool = True,
+    provider_override=None,
+) -> RunResult:
+    """Synchronous wrapper for running a request from the GUI or tests."""
+    stop_fn = is_stopped or (lambda: False)
+    return asyncio.run(
+        _run_async(
+            request_text,
+            settings,
+            is_stopped=stop_fn,
+            capture_frame=capture_frame,
+            provider_override=provider_override,
+        )
+    )

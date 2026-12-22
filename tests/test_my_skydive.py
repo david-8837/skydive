@@ -1,0 +1,152 @@
+"""Tests for My Skydive settings, safety, hotkeys, teach mode, and runner."""
+
+from __future__ import annotations
+
+from typing import AsyncIterator, Sequence
+
+from freefall.my_skydive.hotkeys import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, DoubleEscDetector, parse_shortcut
+from freefall.my_skydive.overlay import parse_teach_commands
+from freefall.my_skydive.runner import build_provider, build_system_prompt, requires_confirmation, run_request
+from freefall.my_skydive.settings import (
+    ACTION_SPEED_DELAYS,
+    AppSettings,
+    get_api_key,
+    load_settings,
+    save_settings,
+    set_external_api_key,
+)
+from freefall.providers.base import Frame, Message, StreamTiming, ToolSpec
+
+
+class FakeGeminiLikeProvider:
+    def __init__(self, reply: str):
+        self.reply = reply
+        self.timing = StreamTiming()
+        self.seen_messages: list[Message] = []
+
+    async def stream(
+        self,
+        messages: list[Message],
+        *,
+        images: Sequence[Frame] = (),
+        tools: Sequence[ToolSpec] = (),
+        max_tokens: int = 800,
+    ) -> AsyncIterator[str]:
+        self.seen_messages = list(messages)
+        yield self.reply
+
+
+def test_settings_roundtrip_and_normalization(tmp_path):
+    p = tmp_path / "settings.json"
+    s = AppSettings(
+        provider="gemini",
+        model="gemini-3.1-flash-lite",
+        model_speed="Fastest",
+        action_speed="Deliberate",
+        custom_instructions="Always save exports to Reports.",
+        global_shortcut="Ctrl+Shift+Space",
+        note_text_color="#00FF88",
+        mode="show_me",
+    )
+    save_settings(s, path=p)
+    loaded = load_settings(path=p)
+    assert loaded.provider == "gemini"
+    assert loaded.model == "gemini-3.1-flash-lite"
+    assert loaded.model_speed == "Fastest"
+    assert loaded.action_speed == "Deliberate"
+    assert loaded.custom_instructions == "Always save exports to Reports."
+    assert loaded.global_shortcut == "Ctrl+Shift+Space"
+    assert loaded.note_text_color == "#00FF88"
+    assert loaded.mode == "show_me"
+
+
+def test_action_speed_ordering():
+    assert ACTION_SPEED_DELAYS["Deliberate"] > ACTION_SPEED_DELAYS["Balanced"] > ACTION_SPEED_DELAYS["Fast"] > 0
+
+
+def test_external_api_key_lookup_prefers_env(tmp_path, monkeypatch):
+    keys_file = tmp_path / "keys.json"
+    set_external_api_key("gemini", "file-key-123", keys_path=keys_file)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    assert get_api_key("gemini", keys_path=keys_file) == "file-key-123"
+
+    monkeypatch.setenv("GEMINI_API_KEY", "env-key-456")
+    assert get_api_key("gemini", keys_path=keys_file) == "env-key-456"
+
+
+def test_consent_required_for_cloud_only():
+    cloud = AppSettings(provider="gemini")
+    assert cloud.needs_consent() is True
+    cloud.mark_consent_accepted()
+    assert cloud.needs_consent() is False
+
+    local = AppSettings(provider="fake")
+    assert local.needs_consent() is False
+
+
+def test_confirmation_never_weakened():
+    assert requires_confirmation("send this email to Bob") is not None
+    assert requires_confirmation("delete the old files") is not None
+    assert requires_confirmation("buy the ticket now") is not None
+    assert requires_confirmation("pay the invoice") is not None
+    assert requires_confirmation("enter my password") is not None
+    assert requires_confirmation("write hello in Notepad") is None
+
+
+def test_double_esc_detector():
+    d = DoubleEscDetector(window_s=1.0)
+    assert d.press(10.0) is False
+    assert d.press(10.5) is True
+    assert d.press(10.7) is False  # resets after firing
+    assert d.press(12.0) is False  # too slow (> 1s)
+
+
+def test_parse_shortcut():
+    mods, vk = parse_shortcut("Ctrl+Space")
+    assert mods == (MOD_CONTROL | MOD_NOREPEAT)
+    assert vk == 0x20
+
+    mods2, vk2 = parse_shortcut("Alt+D")
+    assert mods2 == (MOD_ALT | MOD_NOREPEAT)
+    assert vk2 == ord("D")
+
+
+def test_parse_teach_commands():
+    text = (
+        "Here is how:\n"
+        "arrow 10 20 100 120\n"
+        "circle 200 200 40\n"
+        "box 10 10 50 60\n"
+        'point 300 400 "Click here"\n'
+        'note 50 60 "Start here"\n'
+        "clear\n"
+    )
+    ops = parse_teach_commands(text)
+    assert [o.kind for o in ops] == ["arrow", "circle", "box", "arrow", "note", "clear"]
+    assert ops[3].text == "Click here"
+    assert ops[4].text == "Start here"
+
+
+def test_custom_instructions_and_gemini_fake_reply():
+    s = AppSettings(
+        provider="gemini",
+        model="gemini-3.1-flash-lite",
+        model_speed="Fastest",
+        custom_instructions="Save exports to Reports folder.",
+        mode="show_me",
+    )
+    prompt = build_system_prompt(s)
+    assert "Save exports to Reports folder." in prompt
+    assert "SHOW ME HOW" in prompt
+    assert "NEVER ask to click, type, send, or delete" in prompt
+
+    fake = FakeGeminiLikeProvider('circle 100 200 30\nnote 140 200 "Click Save"')
+    res = run_request("show me how to save", s, capture_frame=False, provider_override=fake)
+    assert res.ok is True
+    assert len(res.draw_ops) == 2
+    assert any("Save exports to Reports folder." in m.content for m in fake.seen_messages)
+
+    # Verify Fastest sets lowest-latency thinking config on GeminiProvider
+    gp = build_provider(s)
+    assert gp.thinking == {"thinkingLevel": "minimal"}

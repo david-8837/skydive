@@ -1,0 +1,178 @@
+"""Teach-mode transparent click-through overlay for Windows.
+
+Draws pointer arrows, circles, boxes, and short text notes on top of the
+screen without intercepting mouse clicks or keyboard input.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import re
+import sys
+import tkinter as tk
+from dataclasses import dataclass
+from typing import Sequence
+
+TRANSPARENT_KEY = "#010203"
+
+GWL_EXSTYLE = -20
+WS_EX_LAYERED = 0x00080000
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_NOACTIVATE = 0x08000000
+WS_EX_TOOLWINDOW = 0x00000080
+
+
+@dataclass(frozen=True)
+class DrawOp:
+    kind: str  # "arrow" | "circle" | "box" | "note" | "clear"
+    args: tuple = ()
+    text: str = ""
+
+
+_NUM = r"(-?\d+(?:\.\d+)?)"
+
+
+def parse_teach_commands(reply_text: str) -> list[DrawOp]:
+    """Parse model output lines into safe Teach Mode overlay draw operations.
+
+    Supported lines:
+        arrow X1 Y1 X2 Y2
+        point X Y ["optional label"]
+        circle X Y R
+        box X Y W H   (alias: highlight X Y W H)
+        note X Y "text"
+        clear
+    """
+    ops: list[DrawOp] = []
+    for raw in (reply_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low == "clear":
+            ops.append(DrawOp(kind="clear"))
+            continue
+        m = re.match(rf"^arrow\s+{_NUM}\s+{_NUM}\s+{_NUM}\s+{_NUM}$", line, re.I)
+        if m:
+            ops.append(DrawOp(kind="arrow", args=tuple(float(x) for x in m.groups())))
+            continue
+        m = re.match(rf"^circle\s+{_NUM}\s+{_NUM}\s+{_NUM}$", line, re.I)
+        if m:
+            ops.append(DrawOp(kind="circle", args=tuple(float(x) for x in m.groups())))
+            continue
+        m = re.match(rf"^(?:box|highlight)\s+{_NUM}\s+{_NUM}\s+{_NUM}\s+{_NUM}$", line, re.I)
+        if m:
+            ops.append(DrawOp(kind="box", args=tuple(float(x) for x in m.groups())))
+            continue
+        m = re.match(rf'^point\s+{_NUM}\s+{_NUM}(?:\s+"([^"]*)")?$', line, re.I)
+        if m:
+            x, y = float(m.group(1)), float(m.group(2))
+            label = m.group(3) or ""
+            ops.append(DrawOp(kind="arrow", args=(x + 70, max(10, y - 70), x, y), text=label))
+            continue
+        m = re.match(rf'^note\s+{_NUM}\s+{_NUM}\s+"([^"]+)"$', line, re.I)
+        if m:
+            ops.append(DrawOp(kind="note", args=(float(m.group(1)), float(m.group(2))), text=m.group(3)))
+            continue
+    return ops
+
+
+class TeachOverlay:
+    """Click-through transparent topmost tkinter canvas for Teach Mode."""
+
+    def __init__(self, master: tk.Misc, note_color: str = "#FFD60A"):
+        self.note_color = note_color
+        self.win = tk.Toplevel(master)
+        self.win.title("My Skydive Overlay")
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-transparentcolor", TRANSPARENT_KEY)
+        self.win.configure(bg=TRANSPARENT_KEY)
+
+        w = self.win.winfo_screenwidth()
+        h = self.win.winfo_screenheight()
+        self.win.geometry(f"{w}x{h}+0+0")
+
+        self.canvas = tk.Canvas(self.win, width=w, height=h, bg=TRANSPARENT_KEY, highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.win.update_idletasks()
+        self._make_click_through()
+        self.win.withdraw()
+        self.ops: list[DrawOp] = []
+
+    def _make_click_through(self) -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = ctypes.windll.user32.GetParent(self.win.winfo_id()) or self.win.winfo_id()
+            style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            ctypes.windll.user32.SetWindowLongW(
+                hwnd,
+                GWL_EXSTYLE,
+                style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            )
+        except Exception:
+            pass
+
+    def set_note_color(self, color: str) -> None:
+        if color and color.startswith("#") and len(color) == 7:
+            self.note_color = color
+
+    def clear(self) -> None:
+        self.ops.clear()
+        self.canvas.delete("all")
+        self.win.withdraw()
+
+    def apply(self, ops: Sequence[DrawOp], note_color: str | None = None) -> int:
+        if note_color:
+            self.set_note_color(note_color)
+        drawn = 0
+        for op in ops:
+            if op.kind == "clear":
+                self.clear()
+                continue
+            self.win.deiconify()
+            self.win.lift()
+            c = self.note_color
+            if op.kind == "arrow" and len(op.args) == 4:
+                x1, y1, x2, y2 = op.args
+                self.canvas.create_line(x1, y1, x2, y2, fill=c, width=4, arrow=tk.LAST, arrowshape=(16, 20, 7))
+                if op.text:
+                    self._draw_label(x1, y1 - 18, op.text, c)
+                self.ops.append(op)
+                drawn += 1
+            elif op.kind == "circle" and len(op.args) == 3:
+                x, y, r = op.args
+                self.canvas.create_oval(x - r, y - r, x + r, y + r, outline=c, width=4)
+                self.ops.append(op)
+                drawn += 1
+            elif op.kind == "box" and len(op.args) == 4:
+                x, y, w, h = op.args
+                self.canvas.create_rectangle(x, y, x + w, y + h, outline=c, width=4)
+                self.ops.append(op)
+                drawn += 1
+            elif op.kind == "note" and len(op.args) == 2 and op.text:
+                x, y = op.args
+                self._draw_label(x, y, op.text, c)
+                self.ops.append(op)
+                drawn += 1
+        return drawn
+
+    def _draw_label(self, x: float, y: float, text: str, color: str) -> None:
+        tid = self.canvas.create_text(
+            x, y, text=text, fill=color, font=("Segoe UI", 12, "bold"), anchor="nw"
+        )
+        bbox = self.canvas.bbox(tid)
+        if bbox:
+            pad = 4
+            rect = self.canvas.create_rectangle(
+                bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad,
+                fill="#111827", outline=color, width=2,
+            )
+            self.canvas.tag_lower(rect, tid)
+
+    def destroy(self) -> None:
+        try:
+            self.win.destroy()
+        except Exception:
+            pass
