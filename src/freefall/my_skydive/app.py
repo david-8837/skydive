@@ -89,13 +89,18 @@ class MySkydiveApp:
 
         self.root = tk.Tk()
         self.root.title(APP_NAME)
-        self.root.configure(bg=CONTENT_BG)
-        w, h = 920, 760
+        self.root.overrideredirect(True)  # remove Windows title bar completely
+        self.root.configure(bg=DIVIDER)   # subtle 1px outer frame border
+        w, h = 920, 740
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
-        self.root.minsize(860, 740)
-        _apply_dark_titlebar(self.root)
+        self._normal_geom = f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}"
+        self.root.geometry(self._normal_geom)
+        self._maximized = False
+        self._drag_origin = (0, 0)
+
+        self._shell = tk.Frame(self.root, bg=CONTENT_BG)
+        self._shell.pack(fill="both", expand=True, padx=1, pady=1)
 
         # Apply custom mint-green cloud-cursor logo as window/taskbar icon
         self._app_icon = None
@@ -144,21 +149,86 @@ class MySkydiveApp:
         self._start_hotkeys()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
+    def _start_drag(self, event) -> None:
+        self._drag_origin = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+
+    def _on_drag(self, event) -> None:
+        if self._maximized:
+            return
+        x = event.x_root - self._drag_origin[0]
+        y = event.y_root - self._drag_origin[1]
+        self.root.geometry(f"+{x}+{y}")
+
+    def _minimize_window(self) -> None:
+        # Windows overrideredirect windows need temporary restore to minimize cleanly
+        self.root.overrideredirect(False)
+        self.root.iconify()
+        self.root.bind("<Map>", self._on_restore_from_min, add="+")
+
+    def _on_restore_from_min(self, _e=None) -> None:
+        if self.root.state() == "normal":
+            self.root.overrideredirect(True)
+            self.root.unbind("<Map>")
+
+    def _toggle_maximize(self) -> None:
+        if not self._maximized:
+            self._normal_geom = self.root.geometry()
+            sw = self.root.winfo_screenwidth()
+            sh = self.root.winfo_screenheight()
+            self.root.geometry(f"{sw}x{sh - 40}+0+0")
+            self._maximized = True
+        else:
+            self.root.geometry(self._normal_geom)
+            self._maximized = False
+
     def _build_shell(self) -> None:
         # Left sidebar
-        self.sidebar = tk.Frame(self.root, bg=SIDEBAR_BG, width=215)
+        self.sidebar = tk.Frame(self._shell, bg=SIDEBAR_BG, width=215)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
 
-        # Sidebar header with custom My Skydive logo
+        # Working macOS traffic-light dots (Close / Minimize / Maximize) + drag area
         dots = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=14)
         dots.pack(fill="x")
+        dots.bind("<ButtonPress-1>", self._start_drag)
+        dots.bind("<B1-Motion>", self._on_drag)
+
+        dot_defs = (
+            ("#FF5F57", "×", "#4D0000", self.close),
+            ("#FEBC2E", "−", "#5C3C00", self._minimize_window),
+            ("#28C840", "⤢", "#004D12", self._toggle_maximize),
+        )
+        dot_widgets: list[tuple[tk.Canvas, int, int, str, str]] = []
+        for fill, glyph, gcolor, cmd in dot_defs:
+            cv = tk.Canvas(dots, width=14, height=14, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
+            cv.pack(side="left", padx=4)
+            cv.create_oval(1, 1, 13, 13, fill=fill, outline="")
+            tid = cv.create_text(7, 7, text="", fill=gcolor, font=("Segoe UI", 8, "bold"))
+            cv.bind("<Button-1>", lambda _e, fn=cmd: fn())
+            dot_widgets.append((cv, tid, 0, glyph, gcolor))
+
+        def _hover_dots(show: bool):
+            for cv, tid, _i, glyph, _gc in dot_widgets:
+                cv.itemconfigure(tid, text=glyph if show else "")
+
+        for cv, *_ in dot_widgets:
+            cv.bind("<Enter>", lambda _e: _hover_dots(True))
+            cv.bind("<Leave>", lambda _e: _hover_dots(False))
+
+        # Brand row directly below the traffic lights
+        brand = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=4)
+        brand.pack(fill="x", pady=(0, 8))
+        brand.bind("<ButtonPress-1>", self._start_drag)
+        brand.bind("<B1-Motion>", self._on_drag)
         if self._sidebar_logo is not None:
-            tk.Label(dots, image=self._sidebar_logo, bg=SIDEBAR_BG).pack(side="left", padx=(0, 8))
-        else:
-            for c in ("#FF5F57", "#FEBC2E", "#28C840"):
-                tk.Label(dots, text="●", fg=c, bg=SIDEBAR_BG, font=("Segoe UI", 10)).pack(side="left", padx=2)
-        tk.Label(dots, text=APP_NAME, fg=FG, bg=SIDEBAR_BG, font=("Segoe UI", 11, "bold")).pack(side="left")
+            logo_lbl = tk.Label(brand, image=self._sidebar_logo, bg=SIDEBAR_BG)
+            logo_lbl.pack(side="left", padx=(0, 8))
+            logo_lbl.bind("<ButtonPress-1>", self._start_drag)
+            logo_lbl.bind("<B1-Motion>", self._on_drag)
+        b_lbl = tk.Label(brand, text=APP_NAME, fg=FG, bg=SIDEBAR_BG, font=("Segoe UI", 11, "bold"))
+        b_lbl.pack(side="left")
+        b_lbl.bind("<ButtonPress-1>", self._start_drag)
+        b_lbl.bind("<B1-Motion>", self._on_drag)
 
         # Sidebar nav items
         nav_wrap = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=10)
@@ -204,13 +274,19 @@ class MySkydiveApp:
         tk.Label(ver_row, text=f"v{APP_VERSION}", fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 8)).pack(side="right")
 
         # Vertical hairline divider
-        tk.Frame(self.root, bg=DIVIDER, width=1).pack(side="left", fill="y")
+        tk.Frame(self._shell, bg=DIVIDER, width=1).pack(side="left", fill="y")
 
         # Right area: top content + sticky bottom action bar
-        right = tk.Frame(self.root, bg=CONTENT_BG)
+        right = tk.Frame(self._shell, bg=CONTENT_BG)
         right.pack(side="left", fill="both", expand=True)
 
-        self.content = tk.Frame(right, bg=CONTENT_BG, padx=28, pady=22)
+        # Thin drag strip at top of right panel so moving the window feels effortless
+        drag_bar = tk.Frame(right, bg=CONTENT_BG, height=14, cursor="fleur")
+        drag_bar.pack(fill="x")
+        drag_bar.bind("<ButtonPress-1>", self._start_drag)
+        drag_bar.bind("<B1-Motion>", self._on_drag)
+
+        self.content = tk.Frame(right, bg=CONTENT_BG, padx=28, pady=8)
         self.content.pack(fill="both", expand=True)
 
         # Sticky footer bar with Save + big Start My Skydive button
