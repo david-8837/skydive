@@ -35,7 +35,9 @@ ACCENT_HEX = "#10B981"
 
 COMPACT_W = 156
 COMPACT_H = 44
-MAX_EXPANDED_W = 460
+MAX_EXPANDED_W = 480
+PAD_LEFT = 22
+STOP_ZONE = 60  # generous right margin so text NEVER touches the black Stop circle
 
 
 def _load_font(size_px: int, bold: bool = True):
@@ -145,8 +147,8 @@ class DynamicIsland:
         self.win.attributes("-transparentcolor", TRANS_KEY)
         self.win.configure(bg=TRANS_KEY)
 
-        self._w = 500
-        self._h = 200
+        self._w = 520
+        self._h = 210
         sw = self.win.winfo_screenwidth()
         x = max(0, (sw - self._w) // 2)
         self.win.geometry(f"{self._w}x{self._h}+{x}+18")
@@ -342,6 +344,7 @@ class DynamicIsland:
         if not self._showing_reply or self._paused:
             self._showing_reply = False
             self._display_text = display
+            self.canvas.itemconfigure(self._text_item, width=0)
             self._target_w = float(COMPACT_W)
             self._target_h = float(COMPACT_H)
 
@@ -349,11 +352,29 @@ class DynamicIsland:
         clean = (text or "").strip()
         if not clean:
             return
-        tw, th, lines = _measure_reply(clean[:180], max_w=MAX_EXPANDED_W)
+        display_text = clean[:180]
         self._showing_reply = True
-        self._display_text = "\n".join(lines)
-        self._target_w = float(tw)
-        self._target_h = float(th)
+        self._display_text = display_text
+
+        # Measure REAL rendered Tk font width (100% DPI-accurate on any Windows scaling!)
+        max_text_w = MAX_EXPANDED_W - PAD_LEFT - STOP_ZONE
+        self.canvas.itemconfigure(
+            self._text_item,
+            text=display_text,
+            font=("Segoe UI", 10, "bold"),
+            width=max_text_w,
+            anchor="w",
+        )
+        self.win.update_idletasks()
+        bbox = self.canvas.bbox(self._text_item)
+        if bbox:
+            real_tw = bbox[2] - bbox[0]
+            real_th = bbox[3] - bbox[1]
+        else:
+            real_tw, real_th = 180, 20
+
+        self._target_w = float(max(COMPACT_W, min(MAX_EXPANDED_W, real_tw + PAD_LEFT + STOP_ZONE)))
+        self._target_h = float(max(COMPACT_H, real_th + 22))
 
         if self._reply_hide_job:
             try:
@@ -367,6 +388,7 @@ class DynamicIsland:
         self._reply_hide_job = None
         self._showing_reply = False
         self._display_text = "Paused" if self._paused else (self._status or "Listening")
+        self.canvas.itemconfigure(self._text_item, width=0)
         self._target_w = float(COMPACT_W)
         self._target_h = float(COMPACT_H)
 
