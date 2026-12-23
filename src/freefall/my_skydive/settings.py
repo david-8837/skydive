@@ -21,6 +21,17 @@ VALID_MODEL_SPEEDS = ("Default", "Fastest")
 VALID_ACTION_SPEEDS = ("Deliberate", "Balanced", "Fast")
 VALID_CLICK_SPEEDS = ("Fast", "Normal", "Safe")
 VALID_VOICES = ("Aoede", "Kore", "Leda", "Zephyr", "Puck", "Charon", "Fenrir", "Orus")
+VOICE_LABELS: dict[str, str] = {
+    "Aoede": "Aoede (Female)",
+    "Kore": "Kore (Female)",
+    "Leda": "Leda (Female)",
+    "Zephyr": "Zephyr (Female)",
+    "Charon": "Charon (Male)",
+    "Fenrir": "Fenrir (Male)",
+    "Orus": "Orus (Male)",
+    "Puck": "Puck (Male)",
+}
+VOICE_FROM_LABEL: dict[str, str] = {v: k for k, v in VOICE_LABELS.items()}
 VALID_MODES = ("do_it", "show_me")
 VALID_STREAM_MODES = ("screenshot", "live")
 
