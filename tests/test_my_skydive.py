@@ -572,3 +572,62 @@ def test_volume_and_brightness_controls_and_safety():
     )
     assert sess._execute_tool_call("set_volume", {"action": "set", "percent": 30})["ok"] is False
     assert sess._execute_tool_call("set_brightness", {"action": "down", "amount": "little"})["ok"] is False
+
+
+def test_media_sysinfo_history_timers_updater_and_safety(tmp_path):
+    from freefall.my_skydive.autostart import default_launch_command
+    from freefall.my_skydive.history import clear_history, load_history, record_action
+    from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
+    from freefall.my_skydive.system_controls import get_system_info
+    from freefall.my_skydive.timers import TimerManager, _format_duration
+    from freefall.my_skydive.updater import is_newer_version
+
+    # Tool exposure & show_me safety guard
+    do_names = {t.name for t in build_live_tools("do_it")}
+    show_names = {t.name for t in build_live_tools("show_me")}
+    new_tools = {
+        "media_control", "system_info", "quick_setting",
+        "read_clipboard", "copy_to_clipboard", "set_timer", "cancel_timers",
+    }
+    assert new_tools.issubset(do_names)
+    assert show_names.isdisjoint(new_tools)
+
+    sess = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    for t in new_tools:
+        assert sess._execute_tool_call(t, {})["ok"] is False
+
+    # Native system info (battery & time)
+    ok, msg = get_system_info("all")
+    assert ok is True and "Current time:" in msg
+
+    # History logging & secret scrubbing
+    hp = tmp_path / "history.json"
+    fake_tok = "AQ." + "TESTSECRET1234567890"
+    record_action("open_app", f"Opened Notepad {fake_tok}", ok=True, path=hp)
+    loaded = load_history(hp)
+    assert len(loaded) == 1
+    assert fake_tok not in loaded[0].summary
+    assert "[REDACTED_KEY]" in loaded[0].summary
+    clear_history(hp)
+    assert load_history(hp) == []
+
+    # Timers
+    tm = TimerManager()
+    assert _format_duration(45) == "45s"
+    assert _format_duration(300) == "5m"
+    ok_t, msg_t = tm.schedule(60, "Tea break")
+    assert ok_t is True and "1m" in msg_t
+    assert tm.active_count() == 1
+    assert tm.cancel_all() == 1
+
+    # Updater semver compare & autostart command
+    assert is_newer_version("v0.2.0", "0.1.0") is True
+    assert is_newer_version("v0.1.0", "0.1.0") is False
+    assert is_newer_version("0.0.9", "0.1.0") is False
+    assert "Skydive" in default_launch_command() or "python" in default_launch_command().lower()

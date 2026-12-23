@@ -27,8 +27,15 @@ from ..providers.gemini_live import (
     build_setup_message,
     build_ws_url,
 )
-from .executor import ActionOp, execute_actions, norm_to_screen
+from .executor import (
+    ActionOp,
+    _win32_clipboard_get_text,
+    _win32_clipboard_set_text,
+    execute_actions,
+    norm_to_screen,
+)
 from .hinglish import normalize_hinglish_command
+from .history import record_action
 from .labels import NumberLabelStore
 from .logger import log_error, log_info
 from .memory import add_memory, build_memories_block, remove_memory
@@ -41,7 +48,8 @@ from .shortcuts import (
     get_desktop_and_start_menu_dirs as _get_desktop_and_start_menu_dirs,
     score_shortcut_match as _score_shortcut_match,
 )
-from .system_controls import set_brightness, set_volume
+from .system_controls import get_system_info, media_control, open_quick_setting, set_brightness, set_volume
+from .timers import TimerManager
 from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
 from .voice import resolve_input_device
 from .window_tools import (
@@ -329,6 +337,70 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                 "required": ["action"],
             },
         ),
+        ToolSpec(
+            name="media_control",
+            description="Control music/video playback in any app (YouTube, Spotify, VLC): play_pause, next_track, previous_track, stop.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["play_pause", "next_track", "previous_track", "stop"]},
+                },
+                "required": ["action"],
+            },
+        ),
+        ToolSpec(
+            name="system_info",
+            description="Check native Windows system info like battery percentage/charging state or current date/time.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "enum": ["battery", "time", "all"]},
+                },
+                "required": [],
+            },
+        ),
+        ToolSpec(
+            name="quick_setting",
+            description="Open Windows quick settings (wifi, bluetooth, night_light, display, sound, battery) or lock the screen.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "setting": {"type": "string", "enum": ["wifi", "bluetooth", "night_light", "display", "sound", "battery", "lock"]},
+                },
+                "required": ["setting"],
+            },
+        ),
+        ToolSpec(
+            name="read_clipboard",
+            description="Read the text currently copied on the user's clipboard (e.g. to summarize, translate, or fix grammar).",
+            parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
+            name="copy_to_clipboard",
+            description="Copy improved/summarized text onto the user's clipboard.",
+            parameters={
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+            },
+        ),
+        ToolSpec(
+            name="set_timer",
+            description="Set a countdown timer or reminder with a gentle notification chime when time is up.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "seconds": {"type": "number", "description": "Duration in seconds (e.g. 300 for 5 minutes)"},
+                    "label": {"type": "string", "description": "Short label or reminder text"},
+                },
+                "required": ["seconds"],
+            },
+        ),
+        ToolSpec(
+            name="cancel_timers",
+            description="Cancel all active timers.",
+            parameters={"type": "object", "properties": {}},
+        ),
     ]
 
 
@@ -377,6 +449,7 @@ class RealTimeLiveSession:
         self._pending_text: asyncio.Queue[str] | None = None
         self._running = False
         self._labels = NumberLabelStore()
+        self._timers = TimerManager(on_fire=lambda msg: self.on_reply(msg))
 
     @property
     def paused(self) -> bool:
@@ -542,6 +615,41 @@ class RealTimeLiveSession:
             amount = str(args.get("amount", "medium")).strip().lower()
             ok, msg = set_brightness(action, percent=(float(pct) if pct is not None else None), amount=amount)
             return {"ok": ok, "result": msg}
+
+        if name == "media_control":
+            ok, msg = media_control(str(args.get("action", "play_pause")))
+            return {"ok": ok, "result": msg}
+
+        if name == "system_info":
+            ok, msg = get_system_info(str(args.get("topic", "all")))
+            return {"ok": ok, "result": msg}
+
+        if name == "quick_setting":
+            setting = str(args.get("setting", "")).strip().lower()
+            if setting in ("lock", "lock_screen", "lock screen") and self.confirm_fn:
+                if not self.confirm_fn("Lock your Windows screen now?"):
+                    return {"ok": False, "error": "Cancelled by user."}
+            ok, msg = open_quick_setting(setting)
+            return {"ok": ok, "result": msg}
+
+        if name == "read_clipboard":
+            txt = _win32_clipboard_get_text() or ""
+            if not txt:
+                return {"ok": False, "error": "Clipboard has no text."}
+            return {"ok": True, "result": txt[:4000]}
+
+        if name == "copy_to_clipboard":
+            txt = str(args.get("text", ""))
+            ok = _win32_clipboard_set_text(txt)
+            return {"ok": ok, "result": "Copied to clipboard." if ok else "Could not copy to clipboard."}
+
+        if name == "set_timer":
+            ok, msg = self._timers.schedule(args.get("seconds", 60), str(args.get("label", "Timer")))
+            return {"ok": ok, "result": msg}
+
+        if name == "cancel_timers":
+            n = self._timers.cancel_all()
+            return {"ok": True, "result": f"Cancelled {n} timer(s)."}
 
         if name == "wait_for_ui":
             try:
@@ -775,6 +883,7 @@ class RealTimeLiveSession:
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
+                "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
                 "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() to get exact badges instead of guessing blindly. "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
@@ -983,6 +1092,8 @@ class RealTimeLiveSession:
                                         fargs = call.get("args") or {}
                                         self.on_status(f"Doing: {fname}")
                                         result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
+                                        if fname not in ("remember_fact", "forget_fact", "read_clipboard"):
+                                            record_action(fname, str(result.get("result") or result.get("error") or ""), ok=bool(result.get("ok")))
                                         if result.get("ok") and fname in (
                                             "open_app", "web_search", "click_at", "click_number",
                                             "type_text", "press_key", "scroll_screen",

@@ -11,6 +11,8 @@ from tkinter import colorchooser, messagebox, ttk
 from PIL import Image, ImageDraw, ImageTk
 
 from . import APP_CREDIT, APP_NAME, APP_VERSION, LICENSE_TEXT
+from .autostart import is_autostart_enabled, set_autostart
+from .history import clear_history, load_history
 from .hotkeys import GlobalHotkeyListener
 from .icons import make_card_icon, make_sidebar_badge
 from .island import DynamicIsland
@@ -20,6 +22,7 @@ from .memory import add_memory, load_memories, remove_memory
 from .overlay import TeachOverlay
 from .routines import add_routine, load_routines, remove_routine
 from .runner import requires_confirmation, run_request
+from .updater import check_for_updates
 from .settings import (
     DEFAULT_MODELS,
     VALID_PROVIDERS,
@@ -786,6 +789,22 @@ class MySkydiveApp:
             fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
         ).pack(fill="x")
 
+        sbox = self._group_box("Startup")
+        srow = tk.Frame(sbox, bg=CARD_BG, pady=2)
+        srow.pack(fill="x")
+        self._autostart_var = tk.BooleanVar(value=is_autostart_enabled())
+        tk.Label(srow, text="Start MySkydive with Windows", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
+
+        def _toggle_autostart():
+            ok, msg = set_autostart(bool(self._autostart_var.get()))
+            self.status_var.set(msg if ok else msg[:60])
+
+        tk.Checkbutton(
+            srow, variable=self._autostart_var, command=_toggle_autostart,
+            bg=CARD_BG, activebackground=CARD_BG, selectcolor=BLUE, fg=FG, activeforeground=FG,
+            relief="flat", highlightthickness=0,
+        ).pack(side="right")
+
     def _render_model(self) -> None:
         self._section_title("Model & Speed", "Pick any AI provider and tune how fast it thinks and acts.")
 
@@ -1045,13 +1064,63 @@ class MySkydiveApp:
             font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
         ).pack(fill="x")
 
-        dbox = self._group_box("Diagnostics")
+        dbox = self._group_box("Diagnostics & Updates")
         tk.Label(
             dbox,
             text=f"Errors are saved locally (keys scrubbed) to:\n{default_log_path()}",
             fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
         ).pack(fill="x", pady=(0, 8))
-        self._rounded_button(dbox, "View Log", self._open_log_file, width=106, height=32).pack(anchor="w")
+        btn_row = tk.Frame(dbox, bg=CARD_BG)
+        btn_row.pack(fill="x")
+        self._rounded_button(btn_row, "View Log", self._open_log_file, width=106, height=32).pack(side="left", padx=(0, 8))
+        self._rounded_button(btn_row, "Check for Updates", self._check_updates_async, fill=BLUE, outline=None, fg="#FFFFFF", width=148, height=32).pack(side="left")
+        self._update_status_lbl = tk.Label(dbox, text="", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w")
+        self._update_status_lbl.pack(fill="x", pady=(6, 0))
+
+        # --- Recent Actions History (#4) ---
+        hbox = self._group_box("Recent actions")
+        h_top = tk.Frame(hbox, bg=CARD_BG)
+        h_top.pack(fill="x", pady=(0, 6))
+        tk.Label(h_top, text="Last actions MySkydive ran on your PC.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left")
+        self._rounded_button(h_top, "Clear", lambda: (clear_history(), self._refresh_history_list()), width=64, height=26).pack(side="right", padx=(6, 0))
+        self._rounded_button(h_top, "Refresh", self._refresh_history_list, width=72, height=26).pack(side="right")
+        self._history_frame = tk.Frame(hbox, bg=CARD_BG)
+        self._history_frame.pack(fill="x")
+        self._refresh_history_list()
+
+    def _check_updates_async(self) -> None:
+        import threading
+
+        self._update_status_lbl.configure(text="Checking GitHub…")
+
+        def _worker():
+            avail, msg, url = check_for_updates()
+            def _done():
+                self._update_status_lbl.configure(text=msg, fg=GREEN if not avail else AMBER)
+                if avail and url:
+                    if self._show_confirm_dialog("Update Available", f"{msg}\n\nOpen the release page?", allow_text="Open", cancel_text="Later"):
+                        import os
+                        os.startfile(url)
+            self.root.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _refresh_history_list(self) -> None:
+        if not hasattr(self, "_history_frame") or not self._history_frame.winfo_exists():
+            return
+        for child in self._history_frame.winfo_children():
+            child.destroy()
+        items = list(reversed(load_history()))[:10]
+        if not items:
+            tk.Label(self._history_frame, text="No actions recorded yet.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=4)
+            return
+        for rec in items:
+            row = tk.Frame(self._history_frame, bg=INPUT_BG, padx=8, pady=4)
+            row.pack(fill="x", pady=2)
+            tshort = rec.timestamp.split(" ")[-1] if " " in rec.timestamp else rec.timestamp
+            tk.Label(row, text=tshort, fg=FG_MUTED, bg=INPUT_BG, font=("Segoe UI", 8), width=9, anchor="w").pack(side="left")
+            tk.Label(row, text=rec.tool, fg=BLUE if rec.ok else AMBER, bg=INPUT_BG, font=("Segoe UI", 8, "bold"), width=15, anchor="w").pack(side="left")
+            tk.Label(row, text=rec.summary, fg=FG, bg=INPUT_BG, font=("Segoe UI", 8), anchor="w", wraplength=320, justify="left").pack(side="left", fill="x", expand=True)
 
     def _open_log_file(self) -> None:
         import os

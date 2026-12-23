@@ -236,3 +236,95 @@ def set_volume(
             return True, f"Volume set to {target}%."
         return False, f"Could not set volume: {err[:120]}"
     return False, f"Unknown volume action: {action}"
+
+
+# --- Media Playback Controls ---
+_MEDIA_VKS = {
+    "play_pause": (0xB3, "Toggled play/pause."),
+    "play": (0xB3, "Toggled play/pause."),
+    "pause": (0xB3, "Toggled play/pause."),
+    "next": (0xB0, "Skipped to next track."),
+    "next_track": (0xB0, "Skipped to next track."),
+    "previous": (0xB1, "Went to previous track."),
+    "prev": (0xB1, "Went to previous track."),
+    "previous_track": (0xB1, "Went to previous track."),
+    "stop": (0xB2, "Stopped playback."),
+}
+
+
+def media_control(action: str) -> tuple[bool, str]:
+    """Send a global Windows media key (works in YouTube, Spotify, VLC, etc.)."""
+    act = (action or "").strip().lower().replace(" ", "_")
+    mapped = _MEDIA_VKS.get(act)
+    if mapped is None:
+        return False, f"Unknown media action: {action}"
+    vk, reply = mapped
+    _tap_media_key(vk, 1)
+    return True, reply
+
+
+# --- Native System Info (Battery & Time) ---
+def get_battery_status() -> str:
+    if sys.platform != "win32":
+        return "Battery info is available on Windows only."
+
+    class _SYSTEM_POWER_STATUS(ctypes.Structure):
+        _fields_ = [
+            ("ACLineStatus", ctypes.c_byte),
+            ("BatteryFlag", ctypes.c_byte),
+            ("BatteryLifePercent", ctypes.c_byte),
+            ("SystemStatusFlag", ctypes.c_byte),
+            ("BatteryLifeTime", ctypes.c_ulong),
+            ("BatteryFullLifeTime", ctypes.c_ulong),
+        ]
+
+    st = _SYSTEM_POWER_STATUS()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+        return "Could not read battery status."
+    pct = int(st.BatteryLifePercent)
+    if pct == 255 or pct < 0:
+        return "No battery detected (plugged in desktop)."
+    charging = "charging" if st.ACLineStatus == 1 else "on battery"
+    return f"Battery is at {pct}% ({charging})."
+
+
+def get_system_info(topic: str = "all") -> tuple[bool, str]:
+    t = (topic or "all").strip().lower()
+    now_str = time.strftime("%I:%M %p, %A %d %b %Y")
+    if t in ("time", "date", "clock"):
+        return True, f"It's {now_str}."
+    if t in ("battery", "power"):
+        return True, get_battery_status()
+    return True, f"{get_battery_status()} Current time: {now_str}."
+
+
+# --- Quick Windows Settings / Lock ---
+_QUICK_SETTINGS = {
+    "wifi": "ms-settings:network-wifi",
+    "wi-fi": "ms-settings:network-wifi",
+    "bluetooth": "ms-settings:bluetooth",
+    "night_light": "ms-settings:nightlight",
+    "night light": "ms-settings:nightlight",
+    "display": "ms-settings:display",
+    "sound": "ms-settings:sound",
+    "battery": "ms-settings:batterysaver",
+}
+
+
+def open_quick_setting(setting: str) -> tuple[bool, str]:
+    import os
+
+    key = (setting or "").strip().lower()
+    if key in ("lock", "lock_screen", "lock screen"):
+        if sys.platform != "win32":
+            return False, "Windows only."
+        ctypes.windll.user32.LockWorkStation()
+        return True, "Locked your screen."
+    uri = _QUICK_SETTINGS.get(key)
+    if not uri:
+        return False, f"Unknown quick setting: {setting}"
+    try:
+        os.startfile(uri)
+        return True, f"Opened {key} settings."
+    except Exception as exc:
+        return False, f"Could not open {key} settings: {exc}"
