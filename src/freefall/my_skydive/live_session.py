@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 import ssl
 import threading
 import time
@@ -73,6 +74,11 @@ from .window_tools import (
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
 FRAME_INTERVAL_S = 1.0
+
+
+def _normalize_reply_key(text: str) -> str:
+    """Normalize a reply for cross-turn duplicate suppression."""
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").casefold()))
 
 
 def _append_stream_text(existing: str, chunk: str) -> str:
@@ -246,7 +252,7 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
     return draw_tools + [
         ToolSpec(
             name="click_at",
-            description="Click a confirmed target. ALWAYS provide target as a short visible name or clear description (for example 'Search', 'Address and search bar', 'Back', 'the blue folder icon named Reports'). The app first resolves target to the exact center with Windows UI Automation, then uses a zoomed image to verify the location if needed. Never click from coordinates alone. x and y are the approximate 0-1000 normalized screen-grid location used only to help locate the named target. If unsure of the target, call show_numbers() or ask the user.",
+            description="Click a confirmed target. ALWAYS provide target as a short visible name or clear description (for example 'Search', 'Address and search bar', 'Back', 'the blue folder icon named Reports'). The app first resolves target to the exact center with Windows UI Automation, then uses a zoomed image to verify the location if needed. Never click from coordinates alone. x and y are the approximate 0-1000 normalized screen-grid location used only to help locate the named target. Always prefer click_mark(mark_id) whenever a private numbered badge is visible on the target.",
             parameters={
                 "type": "object",
                 "properties": {
@@ -1120,8 +1126,8 @@ class RealTimeLiveSession:
                 "5) Only speak your short final reply (e.g. 'Opened and playing it for you.' or 'Done.') after the FINAL requested step succeeds (or if a step fails/needs user confirmation). "
                 "WORKFLOW KNOWLEDGE RULE: Work out the normal steps needed to achieve the user's goal without asking them to teach you common app workflows. Use the current screen to identify exact controls and results. For example, 'open YouTube, search for a song, and play it' means open YouTube through Start search if needed, click its visible search box, type the song, submit, wait for results, click the matching result, and verify playback. 'Open an app and type something' means open it, focus the correct text area, type the requested text, and verify it appeared. Infer routine navigation and loading steps, but do not invent user choices when results are ambiguous. "
                 "SCREEN CHECK RULE: Perform at most ONE screen-changing tool action per tool response. Do not batch clicks, typing, or key presses. Wait for its tool result and updated screenshot before choosing the next action. This makes each step use fresh screen information and prevents later tasks from being skipped or aimed at an old screen. "
-                "APP OPENING RULE: If the requested app is already open, use that window instead of launching another copy. Whenever launching an app, ALWAYS press the Windows key to open Start, type the app name, wait for the search results, then click the matching visible result (prefer click_mark using its private numbered badge, otherwise click_at). Never open apps by clicking desktop shortcuts or using a direct launch tool. For websites, use the visible browser or launch a browser through Start search, then click its address bar and type the site. "
-                "VISIBLE SEARCH RULE: Never use a direct search command, construct a search URL, or use a browser shortcut to submit a search. When asked to search in an open app or website, click its visible search box with click_mark when available (otherwise click_at), type the query with type_text, then press Enter with press_key and wait for results. Use the same visible steps for YouTube, Google, and other sites. If no browser is open, launch one through Start search first. "
+                "APP OPENING RULE: If the requested app is already open, use that window instead of launching another copy. Whenever the user asks to open ANY app, file, setting, or anything else, ALWAYS press Win+S (Windows Search) or the Start menu key, type the exact name of what they asked for, wait briefly for search results, then open the matching result using its private numbered badge via click_mark(mark_id) (or press Enter / click_at if no badge fits). Never open apps by clicking desktop shortcuts or using a direct launch tool. For websites, open a browser through Win+S / Start search if not already open, then click its address bar with click_mark and type the site. "
+                "VISIBLE SEARCH RULE: Never use a direct search command, construct a search URL, or use a browser shortcut to submit a search. When asked to search in an open app or website, click its visible search box with click_mark when available (otherwise click_at), type the query with type_text, then press Enter with press_key and wait for results. Use the same visible steps for YouTube, Google, and other sites. If no browser is open, launch one through Win+S / Start search first. "
                 "IMPORTANT HUMAN-LIKE RULE: When an app or website (like your YouTube app) is ALREADY open on screen, search and play RIGHT INSIDE that open window using its visible controls — do NOT open a second browser window! "
                 "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
                 "When the user asks to put two apps side by side, call arrange_side_by_side(left_app, right_app). "
@@ -1133,8 +1139,8 @@ class RealTimeLiveSession:
                 "Only use draw_path for custom shapes not in draw_sketch. Never pretend a single circle is a smiley face. "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
-                "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() or ASK the user instead of guessing blindly. "
-                "HIDDEN SET-OF-MARK RULE: Screenshots sent to you contain tiny numbered green badges added ONLY on your copy (the user cannot see them). Use click_mark(mark_id) for the matching control whenever possible. Never call show_numbers unless the user specifically asks to see numbers on their screen. NEVER mention, read aloud, or refer to hidden mark numbers to the user in voice, chat, or on screen. "
+                "If a target button or icon is very small or dense, use click_mark(mark_id) from your private numbered screenshot copy automatically. Only ask the user in plain words if two visible items truly match the same name. "
+                "HIDDEN SET-OF-MARK RULE (SILENT): Screenshots sent to you contain tiny numbered green badges added ONLY on your copy (the user cannot see them). Inside apps, menus, and search results, ALWAYS use click_mark(mark_id) automatically to click controls. NEVER call show_numbers, NEVER ask the user to use numbers, NEVER tell the user you are using numbers, and NEVER mention, read aloud, or refer to any hidden mark number in voice, chat, or on screen. Just silently click and complete the task. "
                 "NATURAL SPEECH & AMBIGUITY: If the user says 'click that button' or 'open that', use our conversation and the provided mouse position context. "
                 "If more than one item matches, ask the user in plain words (e.g. 'the top-left Save or bottom-right Save?'). "
                 "RETRY RULE: After every action check screen_changed. Retry at most twice ONLY when can_retry=true; NEVER retry send, delete, or payment actions. If stop_and_tell_user=true, stop and tell the user in plain words. "
@@ -1344,6 +1350,8 @@ class RealTimeLiveSession:
                             turn_buf: list[str] = []
                             part_text_buf: list[str] = []
                             saw_out_transcript = False
+                            last_reply_key = ""
+                            last_reply_ts = 0.0
                             while not self._stop_event.is_set():
                                 try:
                                     raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
@@ -1475,11 +1483,19 @@ class RealTimeLiveSession:
                                     if merged_text != so_far:
                                         saw_out_transcript = True
                                         turn_buf[:] = [merged_text]
-                                        self.on_status("Speaking")
-                                        self.on_reply(merged_text.strip())
+                                        clean_reply = merged_text.strip()
+                                        rkey = _normalize_reply_key(clean_reply)
+                                        is_dup = bool(rkey and rkey == last_reply_key and (time.monotonic() - last_reply_ts) < 10.0)
+                                        if not is_dup:
+                                            self.on_status("Speaking")
+                                            self.on_reply(clean_reply)
                                 elif not saw_out_transcript and part_text_buf:
-                                    self.on_status("Speaking")
-                                    self.on_reply("".join(part_text_buf).strip())
+                                    clean_reply = "".join(part_text_buf).strip()
+                                    rkey = _normalize_reply_key(clean_reply)
+                                    is_dup = bool(rkey and rkey == last_reply_key and (time.monotonic() - last_reply_ts) < 10.0)
+                                    if not is_dup:
+                                        self.on_status("Speaking")
+                                        self.on_reply(clean_reply)
 
                                 if sc.get("interrupted"):
                                     turn_buf.clear()
@@ -1497,8 +1513,13 @@ class RealTimeLiveSession:
                                     turn_buf.clear()
                                     part_text_buf.clear()
                                     saw_out_transcript = False
-                                    if full and self.on_turn_text:
-                                        self.on_turn_text(full)
+                                    rkey = _normalize_reply_key(full)
+                                    now_ts = time.monotonic()
+                                    if full and not (rkey and rkey == last_reply_key and (now_ts - last_reply_ts) < 10.0):
+                                        last_reply_key = rkey
+                                        last_reply_ts = now_ts
+                                        if self.on_turn_text:
+                                            self.on_turn_text(full)
                                     if not self._paused.is_set():
                                         self.on_status("Listening")
 

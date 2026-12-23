@@ -195,9 +195,13 @@ def test_parse_and_execute_actions_dry_run():
 
 
 def test_live_reply_chunks_merge_without_repeating_overlap():
+    from freefall.my_skydive.live_session import _normalize_reply_key
+
     assert _append_stream_text("Opening the app", "Opening the app") == "Opening the app"
     assert _append_stream_text("Opening", "Opening the app.") == "Opening the app."
     assert _append_stream_text("Please open", "open the app.") == "Please open the app."
+    assert _normalize_reply_key("Done!") == _normalize_reply_key("  done. ")
+    assert _normalize_reply_key("Opened YouTube.") == "opened youtube"
 
 
 def test_dangerous_combo_respects_confirmation():
