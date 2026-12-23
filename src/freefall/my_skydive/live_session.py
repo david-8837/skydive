@@ -293,6 +293,15 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                 "required": ["name"],
             },
         ),
+        ToolSpec(
+            name="wait_for_ui",
+            description="Wait briefly (0.2 to 3.0 seconds) for an app, page, or search results to finish loading before taking the next step in a multi-step task.",
+            parameters={
+                "type": "object",
+                "properties": {"seconds": {"type": "number", "description": "Seconds to wait (default 1.0, max 3.0)"}},
+                "required": [],
+            },
+        ),
     ]
 
 
@@ -493,6 +502,19 @@ class RealTimeLiveSession:
                 self._force_frame.set()
             return {"ok": ok, "result": msg}
 
+        if name == "wait_for_ui":
+            try:
+                secs = max(0.2, min(3.0, float(args.get("seconds", 1.0))))
+            except (TypeError, ValueError):
+                secs = 1.0
+            end = time.monotonic() + secs
+            while time.monotonic() < end:
+                if self._stop_event.is_set() or self._paused.is_set():
+                    return {"ok": False, "error": "Stopped or paused by user."}
+                time.sleep(0.05)
+            self._force_frame.set()
+            return {"ok": True, "result": f"Waited {secs:.1f}s for UI to update."}
+
         if name == "run_routine":
             import os
 
@@ -642,6 +664,10 @@ class RealTimeLiveSession:
             confirm_fn=self.confirm_fn,
             confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
         )
+        # Settle briefly after keyboard/click so the next multi-step frame sees the updated UI
+        if count > 0 and name in ("click_at", "press_key", "type_text"):
+            time.sleep(0.35 if name == "press_key" else 0.25)
+            self._force_frame.set()
         return {"ok": count > 0, "result": msg or f"Ran {name} ({count} step)."}
 
     async def _run(self) -> None:
@@ -691,7 +717,14 @@ class RealTimeLiveSession:
                 "REPLY STYLE: Speak naturally and briefly (1 short sentence). "
                 "Say things like 'Opened YouTube for you.', 'Done.', 'Scrolled down.', 'Got it, I'll remember that.' "
                 "NEVER narrate mechanics or say 'I clicked', 'I double-clicked', 'I used the tool', 'the shortcut will open shortly', or mention coordinates. "
-                "Call the matching tool immediately without narration. For a single action, call the tool once. Never repeat a click or scroll while the UI is updating. "
+                "Call the matching tool immediately without narration. "
+                "MULTI-STEP EXECUTION RULES (VERY IMPORTANT — applies to ALL requests): "
+                "1) If the user asks for 2 or more tasks in one sentence (for example: 'open X, search Y, and click/play Z', or 'open Notepad and type hello', or 'find A and open it'), "
+                "treat it as a checklist and execute EVERY step in order until ALL requested tasks are finished! "
+                "2) NEVER stop after just step 1 or say 'Done.' early while later steps remain — after each tool result and updated screen frame, immediately run the next remaining step! "
+                "3) If an app or page is still loading after opening or searching, call wait_for_ui(1.0) and then continue with the next step. "
+                "4) Only avoid repeating the EXACT same click/scroll twice in a row while nothing changed; chaining DIFFERENT next steps is required. "
+                "5) Only speak your short final reply (e.g. 'Opened and playing it for you.' or 'Done.') after the FINAL requested step succeeds (or if a step fails/needs user confirmation). "
                 "When the user asks to open any app or website (like YouTube, Chrome, Notepad, Canva, Figma, Steam), "
                 "ALWAYS prefer calling open_app(name) directly instead of hunting for a desktop icon. "
                 "When the user asks to search YouTube or Google, ALWAYS call web_search(site, query) directly in 1 step. "
@@ -901,13 +934,45 @@ class RealTimeLiveSession:
                                 tc = data.get("toolCall")
                                 if tc and isinstance(tc, dict):
                                     responses = []
+                                    did_ui_action = False
                                     for call in tc.get("functionCalls") or []:
                                         call_id = call.get("id", "")
                                         fname = call.get("name", "")
                                         fargs = call.get("args") or {}
                                         self.on_status(f"Doing: {fname}")
                                         result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
+                                        if result.get("ok") and fname in (
+                                            "open_app", "web_search", "click_at", "click_number",
+                                            "type_text", "press_key", "scroll_screen",
+                                            "manage_window", "browser_tab", "arrange_side_by_side",
+                                            "run_routine", "wait_for_ui",
+                                        ):
+                                            did_ui_action = True
+                                            result = dict(result)
+                                            result["next_step_rule"] = (
+                                                "Step complete. Updated screen frame attached. "
+                                                "If the user asked for any remaining step(s), execute the next step NOW instead of stopping."
+                                            )
                                         responses.append({"id": call_id, "name": fname, "response": result})
+                                    # Push a fresh screen frame BEFORE toolResponse so Gemini immediately sees the new UI for step 2+!
+                                    if did_ui_action and not self._stop_event.is_set() and not self._paused.is_set():
+                                        try:
+                                            frame, _ms = await asyncio.to_thread(
+                                                capture_screen_jpeg,
+                                                1440,
+                                                78,
+                                                private_app=self.settings.private_app,
+                                            )
+                                            await ws.send(json.dumps({
+                                                "realtimeInput": {
+                                                    "video": {
+                                                        "data": base64.b64encode(frame.jpeg).decode("ascii"),
+                                                        "mimeType": "image/jpeg",
+                                                    }
+                                                }
+                                            }))
+                                        except Exception as exc:
+                                            log_error("live_post_tool_capture", exc)
                                     if responses:
                                         await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
                                     continue

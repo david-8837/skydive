@@ -515,3 +515,32 @@ def test_click_accuracy_region_mapping_and_uia_target_cleanup():
     assert clean_uia_target("Click on Sign in link") == "Sign in"
     assert clean_uia_target("Address bar") == "Address"
     assert clean_uia_target("Back") == "Back"
+
+
+def test_multistep_wait_for_ui_tool_and_safety():
+    from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
+
+    assert "wait_for_ui" in {t.name for t in build_live_tools("do_it")}
+    assert "wait_for_ui" not in {t.name for t in build_live_tools("show_me")}
+
+    # Blocked in show_me mode
+    sess_show = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    assert sess_show._execute_tool_call("wait_for_ui", {"seconds": 0.2})["ok"] is False
+
+    # Allowed and clamped in do_it mode
+    sess_do = RealTimeLiveSession(
+        AppSettings(mode="do_it"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    res = sess_do._execute_tool_call("wait_for_ui", {"seconds": 0.2})
+    assert res["ok"] is True
+    assert "0.2s" in res["result"]
