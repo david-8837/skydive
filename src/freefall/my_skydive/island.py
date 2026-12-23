@@ -1,68 +1,37 @@
 """Skydive-style single liquid-morphing Dynamic Island for Windows.
 
-One unified capsule that fluidly expands and contracts with real spring physics:
-- Idle / Listening: compact frosted mint pill ('Listening' + circular Stop button)
-- Replying: the SAME pill fluidly expands wider/taller to display the live reply text
-- After reply: fluidly shrinks right back down to 'Listening'
-- Paused: soft amber compact pill ('Paused' + circular Stop button)
-
-Interactions:
-- Click black Stop circle  -> Stop & return to Settings
-- Click pill text area     -> Pause / Resume
-- Right-click pill or logo -> Open Settings window
-- Drag pill or logo        -> Move anywhere on screen
-- Ctrl + Space             -> Toggle inline text box
+Rendered with TRUE per-pixel alpha via Win32 UpdateLayeredWindow (AC_SRC_ALPHA)
+so the rounded capsule outline, Stop circle, and glowing cloud-cursor logo are
+100% silky-smooth anti-aliased on EVERY background (dark, white, or wallpaper) —
+with zero jagged edges and zero black halos.
 """
 
 from __future__ import annotations
 
+import ctypes
 import math
+import sys
 import tkinter as tk
+from ctypes import wintypes
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageDraw, ImageFont
 
-TRANS_KEY = "#020304"
-TRANS_KEY_RGB = (2, 3, 4)
 LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
 
-
-def _strip_dark_halo(img: Image.Image, alpha_cutoff: int = 185, *, use_colorkey: bool = True) -> Image.Image:
-    """Prevent Tk colorkey transparency from creating black anti-alias halos.
-
-    When `use_colorkey=True` (bottom-most pill layer): low-alpha pixels become
-    pure TRANS_KEY so Windows makes them 100% transparent with zero dark fringe.
-    When `use_colorkey=False` (logo drawn on top of the pill): low-alpha pixels
-    stay alpha=0 so the logo's transparent corners NEVER punch a hole in the pill!
-    """
-    rgba = img.convert("RGBA")
-    px = rgba.load()
-    w, h = rgba.size
-    for y in range(h):
-        for x in range(w):
-            r, g, b, a = px[x, y]
-            if a < alpha_cutoff:
-                if use_colorkey:
-                    px[x, y] = (TRANS_KEY_RGB[0], TRANS_KEY_RGB[1], TRANS_KEY_RGB[2], 255)
-                else:
-                    px[x, y] = (0, 0, 0, 0)
-            else:
-                px[x, y] = (r, g, b, 255)
-    return rgba
-
-PILL_FILL = (204, 251, 241, 248)        # soft frosted mint
-PILL_FILL_PAUSED = (254, 243, 199, 248) # soft amber when paused
-PILL_BORDER = (110, 231, 183, 255)      # crisp mint edge
-PILL_BORDER_PAUSED = (252, 211, 77, 255)
-PILL_TEXT_HEX = "#0F172A"
+PILL_FILL = (204, 251, 241, 246)          # soft frosted mint
+PILL_FILL_PAUSED = (254, 243, 199, 246)   # soft amber when paused
+PILL_BORDER = (52, 211, 153, 210)         # smooth subtle mint hairline
+PILL_BORDER_PAUSED = (245, 158, 11, 210)
+PILL_TEXT_RGBA = (15, 23, 42, 255)
 ACCENT_HEX = "#10B981"
 
-COMPACT_W = 156
+COMPACT_W = 160
 COMPACT_H = 44
 MAX_EXPANDED_W = 480
 PAD_LEFT = 22
-STOP_ZONE = 60  # generous right margin so text NEVER touches the black Stop circle
+STOP_ZONE = 56
 
 
 def _load_font(size_px: int, bold: bool = True):
@@ -75,20 +44,113 @@ def _load_font(size_px: int, bold: bool = True):
     return ImageFont.load_default()
 
 
-def _measure_reply(text: str, max_w: int = MAX_EXPANDED_W) -> tuple[int, int, list[str]]:
-    """Measure target capsule (width, height) and wrapped lines for `text`."""
-    clean = (text or "").strip()
-    if not clean:
-        return COMPACT_W, COMPACT_H, ["Listening"]
-    font = _load_font(15, bold=True)
+# --- Win32 UpdateLayeredWindow (true 256-level per-pixel alpha) ---
+_GWL_EXSTYLE = -20
+_WS_EX_LAYERED = 0x00080000
+_ULW_ALPHA = 0x00000002
+_AC_SRC_OVER = 0x00
+_AC_SRC_ALPHA = 0x01
+_DIB_RGB_COLORS = 0
+
+
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _SIZE(ctypes.Structure):
+    _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+
+class _BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", ctypes.c_byte),
+        ("BlendFlags", ctypes.c_byte),
+        ("SourceConstantAlpha", ctypes.c_byte),
+        ("AlphaFormat", ctypes.c_byte),
+    ]
+
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", ctypes.c_uint32),
+        ("biWidth", ctypes.c_int32),
+        ("biHeight", ctypes.c_int32),
+        ("biPlanes", ctypes.c_uint16),
+        ("biBitCount", ctypes.c_uint16),
+        ("biCompression", ctypes.c_uint32),
+        ("biSizeImage", ctypes.c_uint32),
+        ("biXPelsPerMeter", ctypes.c_int32),
+        ("biYPelsPerMeter", ctypes.c_int32),
+        ("biClrUsed", ctypes.c_uint32),
+        ("biClrImportant", ctypes.c_uint32),
+    ]
+
+
+def _enable_layered(hwnd: int) -> None:
+    if sys.platform != "win32" or not hwnd:
+        return
+    user32 = ctypes.windll.user32
+    style = user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
+    user32.SetWindowLongW(hwnd, _GWL_EXSTYLE, style | _WS_EX_LAYERED)
+
+
+def _update_layered_rgba(hwnd: int, rgba_img: Image.Image, win_x: int, win_y: int) -> None:
+    """Blit a PIL RGBA image onto a Win32 layered window with premultiplied per-pixel alpha."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    w, h = rgba_img.size
+    # Convert RGBA -> premultiplied BGRA (required by AC_SRC_ALPHA)
+    raw = rgba_img.convert("RGBA").tobytes("raw", "BGRA")
+    buf = bytearray(raw)
+    # Fast premultiply only for semi-transparent pixels
+    for i in range(0, len(buf), 4):
+        a = buf[i + 3]
+        if a == 255:
+            continue
+        if a == 0:
+            buf[i] = 0
+            buf[i + 1] = 0
+            buf[i + 2] = 0
+        else:
+            buf[i] = (buf[i] * a + 127) // 255
+            buf[i + 1] = (buf[i + 1] * a + 127) // 255
+            buf[i + 2] = (buf[i + 2] * a + 127) // 255
+
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    screen_dc = user32.GetDC(0)
+    mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+    bmi = _BITMAPINFOHEADER()
+    bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+    bmi.biWidth = w
+    bmi.biHeight = -h  # top-down DIB
+    bmi.biPlanes = 1
+    bmi.biBitCount = 32
+    bmi.biCompression = 0
+
+    bits = ctypes.c_void_p()
+    hbitmap = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), _DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
+    if hbitmap and bits.value:
+        ctypes.memmove(bits.value, bytes(buf), len(buf))
+        old_bmp = gdi32.SelectObject(mem_dc, hbitmap)
+        pt_dst = _POINT(int(win_x), int(win_y))
+        size = _SIZE(w, h)
+        pt_src = _POINT(0, 0)
+        blend = _BLENDFUNCTION(_AC_SRC_OVER, 0, 255, _AC_SRC_ALPHA)
+        user32.UpdateLayeredWindow(
+            hwnd, screen_dc, ctypes.byref(pt_dst), ctypes.byref(size),
+            mem_dc, ctypes.byref(pt_src), 0, ctypes.byref(blend), _ULW_ALPHA,
+        )
+        gdi32.SelectObject(mem_dc, old_bmp)
+        gdi32.DeleteObject(hbitmap)
+    gdi32.DeleteDC(mem_dc)
+    user32.ReleaseDC(0, screen_dc)
+
+
+def _wrap_text(text: str, font, max_text_w: int) -> tuple[list[str], int, int]:
     dummy = Image.new("RGBA", (10, 10))
     dd = ImageDraw.Draw(dummy)
-    # Reserve space on the left (padding) + right (Stop circle button)
-    pad_left = 22
-    stop_zone = 48
-    max_text_w = max(80, max_w - pad_left - stop_zone)
-
-    words = clean.split()
+    words = (text or "").split()
     lines: list[str] = []
     cur = ""
     for w in words:
@@ -102,54 +164,51 @@ def _measure_reply(text: str, max_w: int = MAX_EXPANDED_W) -> tuple[int, int, li
     if cur:
         lines.append(cur)
     lines = lines[:3]
-
     widths = [dd.textbbox((0, 0), ln, font=font)[2] - dd.textbbox((0, 0), ln, font=font)[0] for ln in lines]
-    text_w = max(widths) if widths else 60
-    target_w = max(COMPACT_W, min(max_w, text_w + pad_left + stop_zone))
-    if len(lines) == 1:
-        target_h = COMPACT_H
-    else:
-        target_h = max(COMPACT_H, len(lines) * 20 + 20)
-    return int(target_w), int(target_h), lines
+    max_w = max(widths) if widths else 60
+    line_h = 19
+    return lines, max_w, len(lines) * line_h
 
 
 def _render_morph_pill(width: int, height: int, *, paused: bool = False) -> Image.Image:
-    """Render a crisp 2x supersampled rounded capsule (fast enough for smooth 60fps morphing)."""
-    scale = 2
-    W, H = max(80, int(width)) * scale, max(36, int(height)) * scale
+    """Render a silky 4x supersampled rounded capsule with TRUE alpha anti-aliasing."""
+    scale = 4
+    w = max(80, int(width))
+    h = max(36, int(height))
+    W, H = w * scale, h * scale
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
     fill = PILL_FILL_PAUSED if paused else PILL_FILL
     border = PILL_BORDER_PAUSED if paused else PILL_BORDER
-    radius = min(H // 2 - 2, 26 * scale)
+    radius = min((H // 2) - 4, 24 * scale)
     d.rounded_rectangle(
         (2, 2, W - 3, H - 3),
         radius=radius,
         fill=fill,
         outline=border,
-        width=scale,
+        width=max(2, int(1.2 * scale)),
     )
 
-    # Circular black Stop button pinned smoothly to the right edge
+    # Crisp circular black Stop button pinned smoothly to the right edge
     btn_d = 30 * scale
     bx1 = W - btn_d - 7 * scale
     by1 = (H - btn_d) // 2
-    d.ellipse((bx1, by1, bx1 + btn_d, by1 + btn_d), fill=(10, 10, 10, 255))
+    d.ellipse((bx1, by1, bx1 + btn_d, by1 + btn_d), fill=(15, 15, 18, 255))
 
-    sq = int(btn_d * 0.38)
+    sq = int(btn_d * 0.36)
     sx1 = bx1 + (btn_d - sq) // 2
     sy1 = by1 + (btn_d - sq) // 2
     d.rounded_rectangle(
         (sx1, sy1, sx1 + sq, sy1 + sq),
-        radius=max(2, sq // 4),
+        radius=max(3, sq // 4),
         fill=(255, 255, 255, 255),
     )
-    return _strip_dark_halo(img.resize((max(80, int(width)), max(36, int(height))), Image.Resampling.BILINEAR), alpha_cutoff=140)
+    return img.resize((w, h), Image.Resampling.LANCZOS)
 
 
 class DynamicIsland:
-    """Single liquid-morphing Dynamic Island with real spring physics."""
+    """Single liquid-morphing Dynamic Island with true per-pixel alpha & spring physics."""
 
     def __init__(
         self,
@@ -169,31 +228,35 @@ class DynamicIsland:
         self.win.title("My Skydive Island")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
-        self.win.attributes("-transparentcolor", TRANS_KEY)
-        self.win.configure(bg=TRANS_KEY)
 
         self._w = 520
-        self._h = 210
+        self._h = 160
         sw = self.win.winfo_screenwidth()
-        x = max(0, (sw - self._w) // 2)
-        self.win.geometry(f"{self._w}x{self._h}+{x}+18")
+        self._win_x = max(0, (sw - self._w) // 2)
+        self._win_y = 14
+        self.win.geometry(f"{self._w}x{self._h}+{self._win_x}+{self._win_y}")
+        self.win.update_idletasks()
+        self._hwnd = ctypes.windll.user32.GetParent(self.win.winfo_id()) or self.win.winfo_id()
+        _enable_layered(self._hwnd)
 
         self.cx = self._w // 2
-        self._pill_top = 64  # logo softly overlaps top edge of the pill!
+        self._pill_top = 62
 
-        # Spring physics state (smooth liquid width & height morphing)
+        # Spring physics state
         self._cur_w = float(COMPACT_W)
         self._cur_h = float(COMPACT_H)
         self._vel_w = 0.0
         self._vel_h = 0.0
         self._target_w = float(COMPACT_W)
         self._target_h = float(COMPACT_H)
-        self._last_rendered_size = (0, 0, False)
+        self._last_pill_key = (0, 0, False)
+        self._cached_pill: Image.Image | None = None
 
         self._display_text = "Listening"
         self._status = "Listening"
         self._paused = False
         self._showing_reply = False
+        self._reply_lines: list[str] = ["Listening"]
         self._pulse_phase = 0.0
         self._drag_origin = (0, 0)
         self._drag_moved = False
@@ -201,104 +264,102 @@ class DynamicIsland:
         self._reply_hide_job = None
         self._input_visible = False
 
-        self.canvas = tk.Canvas(self.win, width=self._w, height=self._h, bg=TRANS_KEY, highlightthickness=0)
-        self.canvas.pack()
+        self._font_status = _load_font(15, bold=True)
+        self._font_reply = _load_font(14, bold=True)
 
-        # Single crisp high-res mint-green cloud-cursor logo (halo-free on light AND dark screens!)
-        self._logo_img = None
+        # Full smooth-alpha glowing mint-green cloud-cursor logo (ZERO cutoff clipping!)
+        self._logo_pil: Image.Image | None = None
         if LOGO_PATH.exists():
             try:
-                base_im = Image.open(LOGO_PATH).convert("RGBA")
-                resized = base_im.resize((78, 78), Image.Resampling.LANCZOS)
-                self._logo_img = ImageTk.PhotoImage(
-                    _strip_dark_halo(resized, alpha_cutoff=210, use_colorkey=False), master=self.win
-                )
+                self._logo_pil = Image.open(LOGO_PATH).convert("RGBA").resize((76, 76), Image.Resampling.LANCZOS)
             except Exception:
-                self._logo_img = None
+                self._logo_pil = None
 
-        self._pill_photo = None
-        self._pill_item = self.canvas.create_image(self.cx, self._pill_top + COMPACT_H // 2, tags="pill")
-        self._text_item = self.canvas.create_text(
-            self.cx - 18,
-            self._pill_top + COMPACT_H // 2,
-            text="Listening",
-            fill=PILL_TEXT_HEX,
-            font=("Segoe UI", 11, "bold"),
-            justify="left",
-            tags="pill_text",
-        )
-        self._badge_item = None
-        self._render_current_pill()
-        self._draw_badge()
+        # Hit-test bindings directly on the layered window
+        self.win.bind("<ButtonPress-1>", self._on_press)
+        self.win.bind("<B1-Motion>", self._on_drag)
+        self.win.bind("<ButtonRelease-1>", self._on_release)
+        self.win.bind("<Button-3>", lambda _e: self.on_open_settings())
 
-        # Canvas mouse interactions
-        self.canvas.bind("<ButtonPress-1>", self._on_press)
-        self.canvas.bind("<B1-Motion>", self._on_drag)
-        self.canvas.bind("<ButtonRelease-1>", self._on_release)
-        self.canvas.bind("<Button-3>", lambda _e: self.on_open_settings())
-
-        # Optional inline text input (toggled by Ctrl+Space)
-        self.input_frame = tk.Frame(self.win, bg="#0F172A", padx=8, pady=5)
+        # Companion dark rounded inline text input popup (toggled by Ctrl+Space)
+        self._input_win = tk.Toplevel(master)
+        self._input_win.overrideredirect(True)
+        self._input_win.attributes("-topmost", True)
+        self._input_win.configure(bg="#0F172A")
+        frame = tk.Frame(self._input_win, bg="#0F172A", padx=8, pady=6)
+        frame.pack()
         self.entry = tk.Entry(
-            self.input_frame, bg="#1E293B", fg="#FFFFFF", insertbackground="#FFFFFF",
-            relief="flat", font=("Segoe UI", 10), width=30
+            frame, bg="#1E293B", fg="#FFFFFF", insertbackground="#FFFFFF",
+            relief="flat", font=("Segoe UI", 10), width=32
         )
         self.entry.pack(side="left", ipady=3, padx=(0, 6))
         self.entry.bind("<Return>", self._submit_text)
+        self.entry.bind("<Escape>", lambda _e: self.toggle_input())
         tk.Button(
-            self.input_frame, text="Send", command=self._submit_text,
-            bg=ACCENT_HEX, fg="#FFFFFF", relief="flat", padx=10, pady=2,
+            frame, text="Send", command=self._submit_text,
+            bg=ACCENT_HEX, fg="#FFFFFF", relief="flat", padx=12, pady=2,
             font=("Segoe UI", 9, "bold"), cursor="hand2"
         ).pack(side="left")
+        self._input_win.withdraw()
 
+        self._render_frame()
         self.win.withdraw()
 
-    def _draw_badge(self) -> None:
-        cy = 44
-        if self._badge_item is not None:
-            self.canvas.delete(self._badge_item)
-        if self._logo_img is not None:
-            self._badge_item = self.canvas.create_image(self.cx, cy, image=self._logo_img, tags="badge")
-        else:
-            r = 28
-            self._badge_item = self.canvas.create_oval(self.cx - r, cy - r, self.cx + r, cy + r, fill="#34D399", outline="", tags="badge")
-
-    def _render_current_pill(self) -> None:
+    def _render_frame(self) -> None:
         iw = max(COMPACT_W, int(round(self._cur_w)))
         ih = max(COMPACT_H, int(round(self._cur_h)))
-        cy = self._pill_top + ih // 2
-        if (iw, ih, self._paused) != self._last_rendered_size:
-            self._pill_photo = ImageTk.PhotoImage(_render_morph_pill(iw, ih, paused=self._paused), master=self.win)
-            self.canvas.itemconfigure(self._pill_item, image=self._pill_photo)
-            self.canvas.coords(self._pill_item, self.cx, cy)
-            self._last_rendered_size = (iw, ih, self._paused)
+        key = (iw, ih, self._paused)
+        if key != self._last_pill_key or self._cached_pill is None:
+            self._cached_pill = _render_morph_pill(iw, ih, paused=self._paused)
+            self._last_pill_key = key
 
-        # Keep text nicely inside the pill; NEVER spill outside while expanding/shrinking!
-        iw = max(COMPACT_W, int(round(self._cur_w)))
-        ih = max(COMPACT_H, int(round(self._cur_h)))
-        cy = self._pill_top + ih // 2
+        frame = Image.new("RGBA", (self._w, self._h), (0, 0, 0, 0))
+        px = self.cx - iw // 2
+        py = self._pill_top
+        frame.alpha_composite(self._cached_pill, (px, py))
+
+        d = ImageDraw.Draw(frame)
         if self._showing_reply:
-            # Show full reply ONLY once the pill has fully bloomed open to hold it cleanly
             ready = (self._cur_w >= self._target_w - 8) and (self._cur_h >= self._target_h - 4)
             if ready:
-                text_x = self.cx - (iw // 2) + PAD_LEFT
-                self.canvas.itemconfigure(self._text_item, anchor="w", font=("Segoe UI", 10, "bold"), text=self._display_text)
-                self.canvas.coords(self._text_item, text_x, cy)
-            else:
-                self.canvas.itemconfigure(self._text_item, anchor="center", font=("Segoe UI", 11, "bold"), text="")
-                self.canvas.coords(self._text_item, self.cx - 18, cy)
+                lines = self._reply_lines
+                line_h = 19
+                total_h = len(lines) * line_h
+                ty = py + (ih - total_h) // 2 - 1
+                for ln in lines:
+                    d.text((px + PAD_LEFT, ty), ln, fill=PILL_TEXT_RGBA, font=self._font_reply)
+                    ty += line_h
         else:
-            self.canvas.itemconfigure(self._text_item, anchor="center", font=("Segoe UI", 11, "bold"), text=self._display_text, width=0)
-            self.canvas.coords(self._text_item, self.cx - 18, cy)
-        if self._badge_item is not None:
-            self.canvas.tag_raise(self._badge_item)
+            bb = d.textbbox((0, 0), self._display_text, font=self._font_status)
+            tw = bb[2] - bb[0]
+            th = bb[3] - bb[1]
+            # Center inside the left portion (away from the Stop circle)
+            avail_w = iw - 42
+            tx = px + (avail_w - tw) // 2
+            ty = py + (ih - th) // 2 - 2
+            d.text((tx, ty), self._display_text, fill=PILL_TEXT_RGBA, font=self._font_status)
+
+        # Silky 60fps floating logo on top with FULL smooth alpha glow
+        float_y = 0.0
+        if not (self._paused or self._status == "Paused"):
+            speed = 1.6 if self._showing_reply or self._status in ("Speaking", "Thinking", "Working") else 1.0
+            float_y = math.sin(self._pulse_phase * speed) * 2.2
+        if self._logo_pil is not None:
+            lx = self.cx - self._logo_pil.width // 2
+            ly = int(round(42 - self._logo_pil.height // 2 + float_y))
+            frame.alpha_composite(self._logo_pil, (lx, max(0, ly)))
+        else:
+            r = 26
+            ly = int(round(42 + float_y))
+            d.ellipse((self.cx - r, ly - r, self.cx + r, ly + r), fill=(52, 211, 153, 255))
+
+        _update_layered_rgba(self._hwnd, frame, self._win_x, self._win_y)
 
     def _animate(self) -> None:
         if not self.win.winfo_exists() or self.win.state() == "withdrawn":
             self._anim_job = None
             return
 
-        # Under-damped liquid spring physics (slight organic bounce on expand/contract!)
         dt = 0.016
         stiffness = 190.0
         damping = 18.0
@@ -310,7 +371,6 @@ class DynamicIsland:
         self._cur_w += self._vel_w * dt
         self._cur_h += self._vel_h * dt
 
-        # Snap cleanly once settled
         if abs(self._target_w - self._cur_w) < 0.4 and abs(self._vel_w) < 1.0:
             self._cur_w = self._target_w
             self._vel_w = 0.0
@@ -318,49 +378,47 @@ class DynamicIsland:
             self._cur_h = self._target_h
             self._vel_h = 0.0
 
-        self._render_current_pill()
+        if not (self._paused or self._status == "Paused"):
+            self._pulse_phase += 0.08
 
-        # Silky 60fps gentle vertical float for logo
-        if self._badge_item is not None:
-            if self._paused or self._status == "Paused":
-                self.canvas.coords(self._badge_item, self.cx, 44)
-            else:
-                self._pulse_phase += 0.08
-                speed = 1.6 if self._showing_reply or self._status in ("Speaking", "Thinking", "Working") else 1.0
-                self.canvas.coords(self._badge_item, self.cx, 44 + math.sin(self._pulse_phase * speed) * 2.2)
-
+        self._render_frame()
         self._anim_job = self.win.after(16, self._animate)
 
     def _on_press(self, event) -> None:
-        self._drag_origin = (event.x, event.y)
+        self._drag_origin = (event.x_root - self._win_x, event.y_root - self._win_y)
         self._drag_moved = False
 
     def _on_drag(self, event) -> None:
-        dx = event.x - self._drag_origin[0]
-        dy = event.y - self._drag_origin[1]
-        if abs(dx) > 3 or abs(dy) > 3:
+        nx = event.x_root - self._drag_origin[0]
+        ny = event.y_root - self._drag_origin[1]
+        if abs(nx - self._win_x) > 3 or abs(ny - self._win_y) > 3:
             self._drag_moved = True
-        x = self.win.winfo_x() + dx
-        y = self.win.winfo_y() + dy
-        self.win.geometry(f"+{x}+{y}")
+        self._win_x = nx
+        self._win_y = ny
+        self._render_frame()
+        if self._input_visible:
+            self._reposition_input()
 
     def _on_release(self, event) -> None:
         if self._drag_moved:
             return
+        local_x = event.x_root - self._win_x
+        local_y = event.y_root - self._win_y
         pill_right = self.cx + int(self._cur_w) // 2
         pill_left = self.cx - int(self._cur_w) // 2
         pill_top = self._pill_top
         pill_bot = self._pill_top + int(self._cur_h)
-        if pill_top <= event.y <= pill_bot:
-            if (pill_right - 44) <= event.x <= pill_right:
+        if pill_top <= local_y <= pill_bot:
+            if (pill_right - 44) <= local_x <= pill_right:
                 self.on_stop()
-            elif pill_left <= event.x < (pill_right - 44):
+            elif pill_left <= local_x < (pill_right - 44):
                 self.on_toggle_pause()
 
     def show(self) -> None:
         self.win.deiconify()
         self.win.lift()
         self.win.attributes("-topmost", True)
+        self._render_frame()
         if self._anim_job is None:
             self._animate()
 
@@ -371,6 +429,9 @@ class DynamicIsland:
             except Exception:
                 pass
             self._anim_job = None
+        if self._input_visible:
+            self._input_visible = False
+            self._input_win.withdraw()
         self.win.withdraw()
 
     def set_status(self, status: str) -> None:
@@ -380,7 +441,6 @@ class DynamicIsland:
         if not self._showing_reply or self._paused:
             self._showing_reply = False
             self._display_text = display
-            self.canvas.itemconfigure(self._text_item, width=0)
             self._target_w = float(COMPACT_W)
             self._target_h = float(COMPACT_H)
 
@@ -392,27 +452,11 @@ class DynamicIsland:
         self._showing_reply = True
         self._display_text = display_text
 
-        # Measure REAL rendered Tk font width off-display without flashing text outside compact pill
         max_text_w = MAX_EXPANDED_W - PAD_LEFT - STOP_ZONE
-        self.canvas.itemconfigure(
-            self._text_item,
-            text=display_text,
-            font=("Segoe UI", 10, "bold"),
-            width=max_text_w,
-            anchor="w",
-        )
-        self.win.update_idletasks()
-        bbox = self.canvas.bbox(self._text_item)
-        if bbox:
-            real_tw = bbox[2] - bbox[0]
-            real_th = bbox[3] - bbox[1]
-        else:
-            real_tw, real_th = 180, 20
-        # Hide text immediately before the pill finishes blooming open
-        self.canvas.itemconfigure(self._text_item, text="")
-
-        self._target_w = float(max(COMPACT_W, min(MAX_EXPANDED_W, real_tw + PAD_LEFT + STOP_ZONE)))
-        self._target_h = float(max(COMPACT_H, real_th + 22))
+        lines, text_w, text_h = _wrap_text(display_text, self._font_reply, max_text_w)
+        self._reply_lines = lines
+        self._target_w = float(max(COMPACT_W, min(MAX_EXPANDED_W, text_w + PAD_LEFT + STOP_ZONE)))
+        self._target_h = float(max(COMPACT_H, text_h + 22))
 
         if self._reply_hide_job:
             try:
@@ -426,30 +470,41 @@ class DynamicIsland:
         self._reply_hide_job = None
         self._showing_reply = False
         self._display_text = "Paused" if self._paused else (self._status or "Listening")
-        self.canvas.itemconfigure(self._text_item, width=0)
         self._target_w = float(COMPACT_W)
         self._target_h = float(COMPACT_H)
+
+    def _reposition_input(self) -> None:
+        iw = 310
+        x = self._win_x + self.cx - iw // 2
+        y = self._win_y + self._pill_top + int(self._cur_h) + 10
+        self._input_win.geometry(f"+{x}+{y}")
 
     def toggle_input(self) -> None:
         self.show()
         self._input_visible = not self._input_visible
         if self._input_visible:
-            self.input_frame.place(x=self.cx, y=self._pill_top + int(self._cur_h) + 10, anchor="n")
+            self._reposition_input()
+            self._input_win.deiconify()
+            self._input_win.lift()
             self.entry.focus_force()
         else:
-            self.input_frame.place_forget()
+            self._input_win.withdraw()
 
     def _submit_text(self, _e=None) -> None:
         txt = self.entry.get().strip()
         if not txt:
             return
         self.entry.delete(0, "end")
-        self.input_frame.place_forget()
+        self._input_win.withdraw()
         self._input_visible = False
         self.on_send_text(txt)
 
     def destroy(self) -> None:
         self.hide()
+        try:
+            self._input_win.destroy()
+        except Exception:
+            pass
         try:
             self.win.destroy()
         except Exception:
