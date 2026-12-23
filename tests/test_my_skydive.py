@@ -749,6 +749,31 @@ def test_open_exact_app_strict_matching_and_fallback(monkeypatch, tmp_path):
     assert miss_res["ok"] is False and miss_res["fallback"] == "start_menu"
     assert AppSettings().click_speed == "Normal"
 
+
+def test_hidden_mark_ids_stay_stable_on_refresh():
+    from freefall.my_skydive.som import HiddenMarkStore
+
+    store = HiddenMarkStore()
+    first = store.replace([
+        {"name": "Home", "x": 50, "y": 100, "type": "Button"},
+        {"name": "Search", "x": 500, "y": 60, "type": "Edit"},
+        {"name": "Play", "x": 300, "y": 400, "type": "Button"},
+    ])
+    search_id = next(m.mark_id for m in first if m.name == "Search")
+    play_id = next(m.mark_id for m in first if m.name == "Play")
+
+    # Insert a brand-new item at the top — existing IDs must NOT shift!
+    second = store.replace([
+        {"name": "New Banner", "x": 500, "y": 20, "type": "Button"},
+        {"name": "Home", "x": 51, "y": 100, "type": "Button"},
+        {"name": "Search", "x": 501, "y": 61, "type": "Edit"},
+        {"name": "Play", "x": 300, "y": 400, "type": "Button"},
+    ])
+    assert store.get(search_id).name == "Search"
+    assert store.get(play_id).name == "Play"
+    new_banner_id = next(m.mark_id for m in second if m.name == "New Banner")
+    assert new_banner_id not in (search_id, play_id)
+
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
     from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta

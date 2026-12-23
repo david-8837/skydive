@@ -36,23 +36,54 @@ class HiddenMarkStore:
         self._updated_at: float = 0.0
 
     def replace(self, raw_items: list[dict]) -> list[HiddenMark]:
+        """Update marks while keeping existing mark IDs stable so clicks never drift."""
+        parsed: list[tuple[str, float, float, str]] = []
+        for item in raw_items:
+            try:
+                nm = str(item.get("name", "")).strip()[:80]
+                x = max(0.0, min(1000.0, float(item.get("x", 0.0))))
+                y = max(0.0, min(1000.0, float(item.get("y", 0.0))))
+                ct = str(item.get("type", ""))
+            except (TypeError, ValueError):
+                continue
+            parsed.append((nm, x, y, ct))
+
+        def _key(nm: str, x: float, y: float) -> tuple[str, int, int]:
+            return (nm.casefold(), round(x / 16.0), round(y / 16.0))
+
         marks: list[HiddenMark] = []
         with self._lock:
-            self._marks.clear()
-            for idx, item in enumerate(raw_items, start=1):
-                try:
-                    m = HiddenMark(
-                        mark_id=idx,
-                        name=str(item.get("name", "")).strip()[:80],
-                        x=max(0.0, min(1000.0, float(item.get("x", 0.0)))),
-                        y=max(0.0, min(1000.0, float(item.get("y", 0.0)))),
-                        control_type=str(item.get("type", "")),
-                    )
-                except (TypeError, ValueError):
-                    continue
-                self._marks[idx] = m
+            existing_by_key: dict[tuple[str, int, int], int] = {
+                _key(m.name, m.x, m.y): mid for mid, m in self._marks.items()
+            }
+            new_map: dict[int, HiddenMark] = {}
+            used_ids: set[int] = set()
+            pending_new: list[tuple[str, float, float, str]] = []
+
+            # Pass 1: keep the exact same mark_id for every unchanged item.
+            for nm, x, y, ct in parsed:
+                prev_id = existing_by_key.get(_key(nm, x, y))
+                if prev_id is not None and prev_id not in used_ids:
+                    used_ids.add(prev_id)
+                    m = HiddenMark(mark_id=prev_id, name=nm, x=x, y=y, control_type=ct)
+                    new_map[prev_id] = m
+                    marks.append(m)
+                else:
+                    pending_new.append((nm, x, y, ct))
+
+            # Pass 2: assign lowest unused IDs only to genuinely new items.
+            next_id = 1
+            for nm, x, y, ct in pending_new:
+                while next_id in used_ids:
+                    next_id += 1
+                used_ids.add(next_id)
+                m = HiddenMark(mark_id=next_id, name=nm, x=x, y=y, control_type=ct)
+                new_map[next_id] = m
                 marks.append(m)
+
+            self._marks = new_map
             self._updated_at = time.monotonic()
+        marks.sort(key=lambda m: m.mark_id)
         return marks
 
     def get(self, mark_id: int) -> HiddenMark | None:
