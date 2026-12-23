@@ -691,6 +691,31 @@ def test_open_start_menu_win_key_fallback(monkeypatch):
     assert captured[0].kind == "press"
     assert captured[0].text == "win"
 
+
+def test_click_speed_sound_cues_and_smart_media_pause(monkeypatch):
+    from freefall.my_skydive import system_controls
+    from freefall.my_skydive.sounds import play_cue
+
+    s = AppSettings(click_speed="Fast", sound_cues=False).normalized()
+    assert s.click_preview_s() == 0.15
+    assert AppSettings(click_speed="Normal").click_preview_s() == 0.4
+    assert AppSettings(click_speed="Safe").click_preview_s() == 0.7
+    assert AppSettings(click_speed="invalid").normalized().click_speed == "Safe"
+    play_cue("start", enabled=False)  # must be safe silent no-op
+
+    taps = []
+    monkeypatch.setattr(system_controls, "_tap_media_key", lambda vk, n=1: taps.append(vk))
+    monkeypatch.setattr(system_controls, "_get_media_playback_state", lambda: "Paused")
+    ok, msg = system_controls.media_control("pause")
+    assert ok is True and "Already paused" in msg and taps == []
+
+    monkeypatch.setattr(system_controls, "_get_media_playback_state", lambda: "Playing")
+    ok2, msg2 = system_controls.media_control("play")
+    assert ok2 is True and "Already playing" in msg2 and taps == []
+
+    ok3, msg3 = system_controls.media_control("pause")
+    assert ok3 is True and "Paused" in msg3 and len(taps) == 1
+
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
     from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta

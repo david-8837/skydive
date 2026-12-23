@@ -125,10 +125,24 @@ function List-InteractiveElements([System.Windows.Automation.AutomationElement]$
             if ($seen.ContainsKey($key)) { continue }
             $seen[$key] = $true
             $name = ($el.Current.Name | Out-String).Trim()
+            $shortType = ($ct -replace '^ControlType\.', '')
+            if (-not $name) {
+                switch ($shortType) {
+                    "Button"    { $name = "button" }
+                    "Hyperlink" { $name = "link" }
+                    "Edit"      { $name = "text box" }
+                    "ComboBox"  { $name = "dropdown" }
+                    "TabItem"   { $name = "tab" }
+                    "MenuItem"  { $name = "menu item" }
+                    "CheckBox"  { $name = "checkbox" }
+                    "ListItem"  { $name = "item" }
+                    default     { $name = "item" }
+                }
+            }
             if ($name.Length -gt 60) { $name = $name.Substring(0, 60) }
             $nx = [math]::Round([math]::Max(0, [math]::Min(1000, ($cx / [math]::Max(1, $ScreenW)) * 1000.0)), 1)
             $ny = [math]::Round([math]::Max(0, [math]::Min(1000, ($cy / [math]::Max(1, $ScreenH)) * 1000.0)), 1)
-            $items += @{ name = $name; x = $nx; y = $ny; type = ($ct -replace '^ControlType\.', '') }
+            $items += @{ name = $name; x = $nx; y = $ny; type = $shortType }
         } catch {}
     }
     return $items | Sort-Object @{Expression={[double]$_.y}}, @{Expression={[double]$_.x}} | Select-Object -First $MaxItems

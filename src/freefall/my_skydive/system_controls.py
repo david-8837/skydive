@@ -252,14 +252,49 @@ _MEDIA_VKS = {
 }
 
 
+def _get_media_playback_state() -> str | None:
+    """Return 'Playing', 'Paused', or None if Windows SMTC status is unavailable."""
+    if sys.platform != "win32":
+        return None
+    ps = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
+        "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | "
+        "Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
+        "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0];"
+        "function Await($op, $type) { "
+        "$t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(800) | Out-Null; $t.Result };"
+        "$mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, "
+        "Windows.Media.Control, ContentType=WindowsRuntime];"
+        "$mgr = Await ($mgrType::RequestAsync()) $mgrType;"
+        "$s = if ($mgr) { $mgr.GetCurrentSession() } else { $null };"
+        "if ($s) { $s.GetPlaybackInfo().PlaybackStatus.ToString() }"
+    )
+    ok, out = _run_ps(ps, timeout=2.5)
+    val = (out or "").strip() if ok else ""
+    return val if val in ("Playing", "Paused", "Stopped", "Opened", "Changing") else None
+
+
 def media_control(action: str) -> tuple[bool, str]:
-    """Send a global Windows media key (works in YouTube, Spotify, VLC, etc.)."""
+    """Send a global Windows media key, checking live state for explicit play/pause."""
     act = (action or "").strip().lower().replace(" ", "_")
     mapped = _MEDIA_VKS.get(act)
     if mapped is None:
         return False, f"Unknown media action: {action}"
+    if act == "pause":
+        st = _get_media_playback_state()
+        if st == "Paused":
+            return True, "Already paused."
+    elif act == "play":
+        st = _get_media_playback_state()
+        if st == "Playing":
+            return True, "Already playing."
     vk, reply = mapped
     _tap_media_key(vk, 1)
+    if act == "pause":
+        return True, "Paused playback."
+    if act == "play":
+        return True, "Started playback."
     return True, reply
 
 

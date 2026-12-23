@@ -58,6 +58,7 @@ from .shortcuts import (
     score_shortcut_match as _score_shortcut_match,
 )
 from .sketches import AVAILABLE_SKETCHES, build_sketch
+from .sounds import play_cue
 from .system_controls import get_system_info, media_control, open_quick_setting, set_brightness, set_volume
 from .timers import TimerManager
 from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
@@ -892,16 +893,18 @@ class RealTimeLiveSession:
                 origin_x=ox,
                 origin_y=oy,
                 action_delay_s=self.settings.action_delay_s(),
+                preview_delay_s=self.settings.click_preview_s(),
                 is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
                 on_cursor=self.on_cursor,
                 on_cursor_return=self.on_cursor_return,
                 confirm_fn=self.confirm_fn,
                 confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
             )
+            label = mark.name or "item"
             return {
                 "ok": count > 0,
                 "click_method": "hidden_som",
-                "result": f"Clicked '{mark.name}'." if count > 0 else msg,
+                "result": f"Clicked '{label}'." if count > 0 else msg,
             }
 
         if name == "click_number":
@@ -922,13 +925,14 @@ class RealTimeLiveSession:
                 screen_w=self.screen_w,
                 screen_h=self.screen_h,
                 action_delay_s=self.settings.action_delay_s(),
+                preview_delay_s=self.settings.click_preview_s(),
                 is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
                 on_cursor=self.on_cursor,
                 on_cursor_return=self.on_cursor_return,
                 confirm_fn=self.confirm_fn,
                 confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
             )
-            return {"ok": count > 0, "result": f"Clicked #{num} ({target.name})." if count > 0 else msg}
+            return {"ok": count > 0, "result": f"Clicked #{num} ({target.name or 'item'})."} if count > 0 else {"ok": False, "result": msg}
 
         if name == "open_start_menu":
             if self.settings.mode != "do_it":
@@ -949,6 +953,7 @@ class RealTimeLiveSession:
                 screen_w=self.screen_w,
                 screen_h=self.screen_h,
                 action_delay_s=self.settings.action_delay_s(),
+                preview_delay_s=self.settings.click_preview_s(),
                 is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
                 on_cursor=self.on_cursor,
                 on_cursor_return=self.on_cursor_return,
@@ -1081,6 +1086,7 @@ class RealTimeLiveSession:
             origin_x=eff_ox,
             origin_y=eff_oy,
             action_delay_s=self.settings.action_delay_s(),
+            preview_delay_s=self.settings.click_preview_s(),
             is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
             on_cursor=self.on_cursor,
             on_cursor_return=self.on_cursor_return,
@@ -1284,6 +1290,7 @@ class RealTimeLiveSession:
 
                         attempt = 0  # connected cleanly
                         self.on_status("Listening")
+                        play_cue("start", self.settings.sound_cues)
                         log_info("live", "Connected to Gemini Live session")
 
                         async def send_mic_loop():

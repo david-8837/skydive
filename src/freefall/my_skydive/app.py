@@ -102,6 +102,8 @@ class MySkydiveApp:
         self.stream_var = tk.StringVar(value=self.settings.stream_mode)
         self.mspeed_var = tk.StringVar(value=self.settings.model_speed)
         self.aspeed_var = tk.StringVar(value=self.settings.action_speed)
+        self.cspeed_var = tk.StringVar(value=self.settings.click_speed)
+        self.sound_cues_var = tk.BooleanVar(value=self.settings.sound_cues)
         self.hotkey_var = tk.StringVar(value=self.settings.global_shortcut)
         self.vt_hotkey_var = tk.StringVar(value=self.settings.voice_text_shortcut)
         self.private_var = tk.StringVar(value=self.settings.private_app)
@@ -898,6 +900,23 @@ class MySkydiveApp:
             ],
         )
 
+        tk.Label(self.content, text="Click preview", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", pady=(4, 0))
+        self._option_cards(
+            "cspeed", self.cspeed_var,
+            [
+                ("Fast", "⚡", "Fast (0.15s)", "Snappy clicks."),
+                ("Normal", "⏱", "Normal (0.4s)", "Brief cursor preview."),
+                ("Safe", "🛡", "Safe (0.7s)", "Full time to see & cancel."),
+            ],
+        )
+
+        sbox = self._group_box("Sound cues")
+        sr = tk.Frame(sbox, bg=CARD_BG, pady=5)
+        sr.pack(fill="x")
+        tk.Label(sr, text="Gentle listening chime", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
+        tk.Label(sr, text="Soft tone when My Skydive starts listening.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
+        self._pill_switch(sr, self.sound_cues_var).pack(side="right")
+
     def _render_island(self) -> None:
         self._section_title("Dynamic Island", "Customize the floating top-center capsule and Teach mode marks.")
 
@@ -1328,6 +1347,8 @@ class MySkydiveApp:
         self.settings.stream_mode = self.stream_var.get()
         self.settings.model_speed = self.mspeed_var.get()
         self.settings.action_speed = self.aspeed_var.get()
+        self.settings.click_speed = self.cspeed_var.get()
+        self.settings.sound_cues = bool(self.sound_cues_var.get())
         self.settings.global_shortcut = self.hotkey_var.get().strip() or "Ctrl+Space"
         self.settings.voice_text_shortcut = self.vt_hotkey_var.get().strip() or "Ctrl+D"
         self.settings.private_app = self.private_var.get().strip()

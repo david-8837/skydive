@@ -19,6 +19,7 @@ from typing import Any
 VALID_PROVIDERS = ("gemini", "openai", "anthropic", "openrouter", "ollama", "lmstudio", "fake")
 VALID_MODEL_SPEEDS = ("Default", "Fastest")
 VALID_ACTION_SPEEDS = ("Deliberate", "Balanced", "Fast")
+VALID_CLICK_SPEEDS = ("Fast", "Normal", "Safe")
 VALID_MODES = ("do_it", "show_me")
 VALID_STREAM_MODES = ("screenshot", "live")
 
@@ -59,6 +60,13 @@ ACTION_SPEED_DELAYS: dict[str, float] = {
     "Fast": 0.05,
 }
 
+# Cursor preview pause before clicking (seconds) so users can see/cancel clicks.
+CLICK_SPEED_PREVIEWS: dict[str, float] = {
+    "Fast": 0.15,
+    "Normal": 0.4,
+    "Safe": 0.7,
+}
+
 
 def default_settings_dir() -> Path:
     custom = os.environ.get("MY_SKYDIVE_HOME")
@@ -84,6 +92,8 @@ class AppSettings:
     model: str = "gemini-3.1-flash-lite"
     model_speed: str = "Default"
     action_speed: str = "Balanced"
+    click_speed: str = "Safe"
+    sound_cues: bool = True
     custom_instructions: str = ""
     global_shortcut: str = "Ctrl+Space"
     voice_text_shortcut: str = "Ctrl+D"
@@ -111,6 +121,9 @@ class AppSettings:
             self.model_speed = "Default"
         if self.action_speed not in VALID_ACTION_SPEEDS:
             self.action_speed = "Balanced"
+        if self.click_speed not in VALID_CLICK_SPEEDS:
+            self.click_speed = "Safe"
+        self.sound_cues = bool(self.sound_cues)
         if self.mode not in VALID_MODES:
             self.mode = "do_it"
         if self.stream_mode not in VALID_STREAM_MODES:
@@ -134,6 +147,9 @@ class AppSettings:
 
     def action_delay_s(self) -> float:
         return ACTION_SPEED_DELAYS.get(self.action_speed, 0.22)
+
+    def click_preview_s(self) -> float:
+        return CLICK_SPEED_PREVIEWS.get(self.click_speed, 0.7)
 
     def provider_spec(self) -> str:
         return f"{self.provider}:{self.model}"

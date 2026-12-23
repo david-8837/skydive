@@ -398,6 +398,7 @@ def execute_actions(
     origin_x: int = 0,
     origin_y: int = 0,
     action_delay_s: float,
+    preview_delay_s: float | None = None,
     is_stopped: Callable[[], bool],
     on_cursor: Callable[[int, int, str], None] | None = None,
     on_cursor_return: Callable[[], None] | None = None,
@@ -451,7 +452,8 @@ def execute_actions(
                 if not dry_run and op.kind in ("click", "double", "right"):
                     # Give the user time to see the AI cursor on the target and
                     # stop a misplaced click before it is sent.
-                    preview_end = time.monotonic() + CLICK_PREVIEW_SECONDS
+                    wait_s = CLICK_PREVIEW_SECONDS if preview_delay_s is None else max(0.0, float(preview_delay_s))
+                    preview_end = time.monotonic() + wait_s
                     while time.monotonic() < preview_end:
                         if is_stopped():
                             if on_cursor_return:
