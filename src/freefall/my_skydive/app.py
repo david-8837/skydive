@@ -294,8 +294,23 @@ class MySkydiveApp:
         tk.Frame(right, bg=DIVIDER, height=1).pack(side="bottom", fill="x")
         self._bind_drag(footer)
 
-        self.content = tk.Frame(right, bg=CONTENT_BG, padx=28, pady=8)
-        self.content.pack(fill="both", expand=True)
+        # Scrollable right content area so tall pages scroll smoothly with the mouse wheel
+        scroll_wrap = tk.Frame(right, bg=CONTENT_BG)
+        scroll_wrap.pack(fill="both", expand=True)
+        self._content_canvas = tk.Canvas(scroll_wrap, bg=CONTENT_BG, highlightthickness=0, bd=0)
+        self._content_canvas.pack(side="left", fill="both", expand=True)
+        self.content = tk.Frame(self._content_canvas, bg=CONTENT_BG, padx=28, pady=8)
+        self._content_win = self._content_canvas.create_window((0, 0), window=self.content, anchor="nw")
+
+        def _sync_scrollregion(_e=None):
+            self._content_canvas.configure(scrollregion=self._content_canvas.bbox("all"))
+
+        def _sync_canvas_width(event):
+            self._content_canvas.itemconfigure(self._content_win, width=event.width)
+
+        self.content.bind("<Configure>", _sync_scrollregion)
+        self._content_canvas.bind("<Configure>", _sync_canvas_width)
+        self.root.bind_all("<MouseWheel>", self._on_content_wheel, add="+")
 
         status_lbl = tk.Label(footer, textvariable=self.status_var, fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 9))
         status_lbl.pack(side="left")
@@ -376,6 +391,30 @@ class MySkydiveApp:
             self._pages[key] = page
         self.content = original_content
 
+    def _on_content_wheel(self, event) -> None:
+        if not hasattr(self, "_content_canvas") or not self._content_canvas.winfo_exists():
+            return
+        w = event.widget
+        # Keep internal scrolling inside Text boxes working normally
+        if isinstance(w, tk.Text):
+            return
+        # Only scroll when pointer is inside the right Settings panel (not sidebar or popups)
+        px = event.x_root
+        py = event.y_root
+        cx = self._content_canvas.winfo_rootx()
+        cy = self._content_canvas.winfo_rooty()
+        cw = self._content_canvas.winfo_width()
+        ch = self._content_canvas.winfo_height()
+        if not (cx <= px <= cx + cw and cy <= py <= cy + ch):
+            return
+        # Only scroll if content is actually taller than the visible viewport
+        bbox = self._content_canvas.bbox("all")
+        if not bbox or (bbox[3] - bbox[1]) <= ch:
+            return
+        delta = int(-1 * (event.delta / 120))
+        if delta != 0:
+            self._content_canvas.yview_scroll(delta * 2, "units")
+
     def show_tab(self, tab_key: str) -> None:
         self._sync_instructions_from_widget()
         self._current_tab = tab_key
@@ -388,6 +427,10 @@ class MySkydiveApp:
         if page is not None:
             page.pack(fill="both", expand=True)
             self._active_page = page
+        if hasattr(self, "_content_canvas"):
+            self._content_canvas.update_idletasks()
+            self._content_canvas.configure(scrollregion=self._content_canvas.bbox("all"))
+            self._content_canvas.yview_moveto(0.0)
 
     def _render_profile(self) -> None:
         self._section_title("Your Profile", "Tell My Skydive about yourself so it remembers your name and preferences.")
