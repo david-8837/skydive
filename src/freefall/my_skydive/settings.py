@@ -159,7 +159,7 @@ def load_settings(path: Path | None = None) -> AppSettings:
     if not target.exists():
         return AppSettings()
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
+        raw = json.loads(target.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             return AppSettings()
         known = {f.name for f in AppSettings.__dataclass_fields__.values()}

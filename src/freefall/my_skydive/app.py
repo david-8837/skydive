@@ -1323,36 +1323,39 @@ class MySkydiveApp:
             self.start_session()
 
     def _show_confirm_dialog(self, title: str, message: str, *, allow_text: str = "Allow", cancel_text: str = "Cancel") -> bool:
-        """Sleek dark macOS-style rounded confirmation dialog (replaces ugly white messagebox)."""
+        """Sleek dark macOS-style rounded confirmation dialog that auto-sizes cleanly."""
+        from PIL import ImageFont
+
         result = [False]
         dlg = tk.Toplevel(self.root)
         dlg.overrideredirect(True)
         dlg.attributes("-topmost", True)
         dlg.configure(bg=DIVIDER)
-        dw, dh = 390, 178
-        sw = dlg.winfo_screenwidth()
-        sh = dlg.winfo_screenheight()
-        dlg.geometry(f"{dw}x{dh}+{(sw - dw) // 2}+{(sh - dh) // 2}")
+        dw = 430
         _apply_rounded_corners(dlg)
 
-        card = tk.Frame(dlg, bg="#242427", padx=22, pady=18)
+        card = tk.Frame(dlg, bg="#242427", padx=24, pady=20)
         card.pack(fill="both", expand=True, padx=1, pady=1)
 
         hdr = tk.Frame(card, bg="#242427")
         hdr.pack(fill="x")
-        badge = Image.new("RGBA", (28 * 4, 28 * 4), (0, 0, 0, 0))
+        badge = Image.new("RGBA", (32 * 4, 32 * 4), (0, 0, 0, 0))
         bd = ImageDraw.Draw(badge)
-        bd.ellipse((2, 2, 28 * 4 - 3, 28 * 4 - 3), fill=BLUE)
-        bd.text((14 * 4, 13 * 4), "?", fill="#FFFFFF", anchor="mm")
-        badge_photo = ImageTk.PhotoImage(badge.resize((28, 28), Image.Resampling.LANCZOS), master=dlg)
+        bd.ellipse((2, 2, 32 * 4 - 3, 32 * 4 - 3), fill=BLUE)
+        try:
+            q_font = ImageFont.truetype("segoeuib.ttf", 19 * 4)
+        except Exception:
+            q_font = ImageFont.load_default()
+        bd.text((16 * 4, 15 * 4), "?", fill="#FFFFFF", font=q_font, anchor="mm")
+        badge_photo = ImageTk.PhotoImage(badge.resize((32, 32), Image.Resampling.LANCZOS), master=dlg)
         dlg._badge = badge_photo
-        tk.Label(hdr, image=badge_photo, bg="#242427").pack(side="left", padx=(0, 10))
-        tk.Label(hdr, text=title, fg=FG, bg="#242427", font=("Segoe UI", 12, "bold"), anchor="w").pack(side="left")
+        tk.Label(hdr, image=badge_photo, bg="#242427").pack(side="left", padx=(0, 12))
+        tk.Label(hdr, text=title, fg=FG, bg="#242427", font=("Segoe UI", 13, "bold"), anchor="w").pack(side="left")
 
         tk.Label(
             card, text=message, fg=FG_MUTED, bg="#242427",
-            font=("Segoe UI", 9), anchor="w", justify="left", wraplength=340
-        ).pack(fill="x", pady=(10, 14))
+            font=("Segoe UI", 10), anchor="w", justify="left", wraplength=380
+        ).pack(fill="x", pady=(14, 18))
 
         bfr = tk.Frame(card, bg="#242427")
         bfr.pack(fill="x")
@@ -1379,6 +1382,12 @@ class MySkydiveApp:
 
         dlg.bind("<Escape>", lambda _e: choose(False))
         dlg.bind("<Return>", lambda _e: choose(False))  # safe default: Cancel
+        dlg.update_idletasks()
+        dh = max(190, dlg.winfo_reqheight() + 4)
+        sw = dlg.winfo_screenwidth()
+        sh = dlg.winfo_screenheight()
+        dlg.geometry(f"{dw}x{dh}+{(sw - dw) // 2}+{(sh - dh) // 2}")
+        _apply_rounded_corners(dlg)
         dlg.grab_set()
         dlg.focus_force()
         self.root.wait_window(dlg)
