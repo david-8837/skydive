@@ -667,6 +667,30 @@ def test_labeled_box_mark_centers_on_resolved_target(monkeypatch):
     assert res["ok"] is True
     assert drawn[0].args == (725.0, 505.0, 50.0, 30.0)
 
+
+def test_open_start_menu_win_key_fallback(monkeypatch):
+    from freefall.my_skydive import live_session
+
+    captured = []
+    monkeypatch.setattr(live_session, "find_element_center", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        live_session,
+        "execute_actions",
+        lambda ops, **_kw: (captured.extend(ops) or 1, "Ran press (1 step).", False),
+    )
+    monkeypatch.setattr(live_session.time, "sleep", lambda _s: None)
+    sess = live_session.RealTimeLiveSession(
+        AppSettings(mode="do_it"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    res = sess._execute_tool_call("open_start_menu", {})
+    assert res["ok"] is True
+    assert captured[0].kind == "press"
+    assert captured[0].text == "win"
+
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
     from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta

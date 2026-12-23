@@ -943,7 +943,7 @@ class RealTimeLiveSession:
                 sx_norm, sy_norm, _matched = start_target
                 ops_start = [ActionOp(kind="click", x=sx_norm, y=sy_norm)]
             else:
-                ops_start = [ActionOp(kind="press", combo="win")]
+                ops_start = [ActionOp(kind="press", text="win")]
             count, msg, _ = execute_actions(
                 ops_start,
                 screen_w=self.screen_w,
