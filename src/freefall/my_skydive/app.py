@@ -832,14 +832,12 @@ class MySkydiveApp:
     def _render_general(self) -> None:
         self._section_title("General", "Choose how Friday works when you press Start.")
 
-        tk.Label(self.content, text="Assistant mode", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
-        self._option_cards(
-            "mode", self.mode_var,
-            [
-                ("do_it", "🖱", "Do it for me", "Clicks, types, and guides with its own cursor."),
-                ("show_me", "✎", "Show me how", "Only draws arrows and notes on screen."),
-            ],
-        )
+        mbox = self._group_box("Smart assistant mode (Do + Teach)")
+        tk.Label(
+            mbox,
+            text="✨  Combined automatically: Ask Friday to do something and it clicks, types, and opens apps for you. Ask 'show me how' or 'teach me' and it draws arrows, boxes, and step-by-step notes right on screen without clicking.",
+            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x")
 
         tk.Label(self.content, text="Connection mode", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", pady=(6, 0))
         self._option_cards(
@@ -1480,7 +1478,7 @@ class MySkydiveApp:
         self._sync_instructions_from_widget()
         self.settings.provider = self.prov_var.get()
         self.settings.model = self.model_var.get().strip()
-        self.settings.mode = self.mode_var.get()
+        self.settings.mode = "do_it"
         self.settings.stream_mode = self.stream_var.get()
         self.settings.model_speed = self.mspeed_var.get()
         self.settings.action_speed = self.aspeed_var.get()
