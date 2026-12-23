@@ -331,22 +331,12 @@ class DynamicIsland:
         ).pack(side="left")
         self._input_win.withdraw()
 
-        # Smooth per-pixel alpha checklist card matching the Dynamic Island capsule.
-        self._checklist_win = tk.Toplevel(master)
-        self._checklist_win.overrideredirect(True)
-        self._checklist_win.attributes("-topmost", True)
-        self._checklist_win.geometry("360x120+0+0")
-        self._checklist_win.update_idletasks()
-        self._checklist_hwnd = (
-            ctypes.windll.user32.GetParent(self._checklist_win.winfo_id())
-            or self._checklist_win.winfo_id()
-        )
-        _enable_layered(self._checklist_hwnd)
+        # Checklist card is composited directly onto the island's layered window
+        # so it shares the exact same silky per-pixel alpha & drags as one unit.
         self._checklist_img: Image.Image | None = None
-        self._checklist_size = (360, 120)
+        self._checklist_size = (364, 180)
         self._checklist_hide_job = None
         self._checklist_visible = False
-        self._checklist_win.withdraw()
 
         self._render_frame()
         self.win.withdraw()
@@ -359,10 +349,20 @@ class DynamicIsland:
             self._cached_pill = _render_morph_pill(iw, ih, paused=self._paused, muted=self._muted)
             self._last_pill_key = key
 
-        frame = Image.new("RGBA", (self._w, self._h), (0, 0, 0, 0))
+        frame_h = self._h
+        checklist_y = 0
+        if self._checklist_visible and self._checklist_img is not None:
+            checklist_y = self._pill_top + ih + 6
+            frame_h = max(self._h, checklist_y + self._checklist_img.height + 4)
+
+        frame = Image.new("RGBA", (self._w, frame_h), (0, 0, 0, 0))
         px = self.cx - iw // 2
         py = self._pill_top
         frame.alpha_composite(self._cached_pill, (px, py))
+
+        if self._checklist_visible and self._checklist_img is not None:
+            cx_card = self.cx - self._checklist_img.width // 2
+            frame.alpha_composite(self._checklist_img, (cx_card, checklist_y))
 
         d = ImageDraw.Draw(frame)
         if self._showing_reply:
@@ -506,9 +506,8 @@ class DynamicIsland:
         return x, y
 
     def _position_checklist(self) -> None:
-        if self._checklist_visible and self._checklist_img is not None:
-            cx, cy = self._checklist_origin()
-            _update_layered_rgba(self._checklist_hwnd, self._checklist_img, cx, cy)
+        if self._checklist_visible:
+            self._render_frame()
 
     def _render_checklist_image(self, payload: dict) -> Image.Image:
         """Render a silky 3x supersampled rounded mint capsule matching the island."""
@@ -753,7 +752,7 @@ class DynamicIsland:
         return shadow
 
     def set_checklist(self, payload: dict) -> None:
-        """Show task progress as a smooth floating capsule matching the island."""
+        """Show task progress composited seamlessly below the island capsule."""
         if self._checklist_hide_job:
             try:
                 self.win.after_cancel(self._checklist_hide_job)
@@ -765,12 +764,7 @@ class DynamicIsland:
         self._checklist_img = img
         self._checklist_size = img.size
         self._checklist_visible = True
-        cx, cy = self._checklist_origin()
-        self._checklist_win.geometry(f"{img.width}x{img.height}+{cx}+{cy}")
-        self._checklist_win.deiconify()
-        self._checklist_win.lift()
-        self._checklist_win.attributes("-topmost", True)
-        _update_layered_rgba(self._checklist_hwnd, img, cx, cy)
+        self._render_frame()
 
         state = str(payload.get("state", "running"))
         if state in {"done", "failed"}:
@@ -785,7 +779,8 @@ class DynamicIsland:
                 pass
             self._checklist_hide_job = None
         self._checklist_visible = False
-        self._checklist_win.withdraw()
+        self._checklist_img = None
+        self._render_frame()
 
     def show_reply(self, text: str, auto_hide_ms: int = 7000) -> None:
         clean = (text or "").strip()
@@ -846,10 +841,6 @@ class DynamicIsland:
         self.hide()
         try:
             self._input_win.destroy()
-        except Exception:
-            pass
-        try:
-            self._checklist_win.destroy()
         except Exception:
             pass
         try:
