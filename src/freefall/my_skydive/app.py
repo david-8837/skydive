@@ -806,6 +806,32 @@ class MySkydiveApp:
         return w
 
     # --- Tab Pages ---
+    def _pill_switch(self, parent: tk.Misc, var: tk.BooleanVar, on_change=None) -> tk.Canvas:
+        """Sleek macOS-style 4x supersampled pill toggle switch (zero square checkboxes)."""
+        sw_cv = tk.Canvas(parent, width=44, height=24, bg=CARD_BG, highlightthickness=0, cursor="hand2")
+
+        def _render():
+            sw_cv.delete("all")
+            on = bool(var.get())
+            im = Image.new("RGBA", (44 * 4, 24 * 4), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle((0, 0, 44 * 4 - 1, 24 * 4 - 1), radius=12 * 4, fill=GREEN if on else "#48484D")
+            kx = (23 * 4) if on else (3 * 4)
+            d.ellipse((kx, 3 * 4, kx + 18 * 4, 21 * 4), fill="#FFFFFF")
+            photo = ImageTk.PhotoImage(im.resize((44, 24), Image.Resampling.LANCZOS), master=self.root)
+            sw_cv._photo = photo
+            sw_cv.create_image(0, 0, anchor="nw", image=photo)
+
+        def _toggle(_e=None):
+            var.set(not var.get())
+            _render()
+            if on_change is not None:
+                on_change()
+
+        sw_cv.bind("<Button-1>", _toggle)
+        _render()
+        return sw_cv
+
     def _render_general(self) -> None:
         self._section_title("General", "Choose how My Skydive works when you press Start.")
 
@@ -844,11 +870,7 @@ class MySkydiveApp:
             ok, msg = set_autostart(bool(self._autostart_var.get()))
             self.status_var.set(msg if ok else msg[:60])
 
-        tk.Checkbutton(
-            srow, variable=self._autostart_var, command=_toggle_autostart,
-            bg=CARD_BG, activebackground=CARD_BG, selectcolor=BLUE, fg=FG, activeforeground=FG,
-            relief="flat", highlightthickness=0,
-        ).pack(side="right")
+        self._pill_switch(srow, self._autostart_var, on_change=_toggle_autostart).pack(side="right")
 
     def _render_model(self) -> None:
         self._section_title("Model & Speed", "Pick any AI provider and tune how fast it thinks and acts.")
@@ -954,11 +976,7 @@ class MySkydiveApp:
             wr.pack(fill="x")
             tk.Label(wr, text=lbl, fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
             tk.Label(wr, text=desc, fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
-            chk = tk.Checkbutton(
-                wr, variable=var, bg=CARD_BG, activebackground=CARD_BG,
-                selectcolor=BLUE, fg=FG, activeforeground=FG, relief="flat", highlightthickness=0,
-            )
-            chk.pack(side="right")
+            self._pill_switch(wr, var).pack(side="right")
 
     def _render_shortcuts(self) -> None:
         self._section_title("Shortcuts", "Global keyboard controls that work from any Windows app.")
