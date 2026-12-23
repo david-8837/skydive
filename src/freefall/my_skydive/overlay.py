@@ -133,17 +133,70 @@ class TeachOverlay:
         self.win.withdraw()
 
     def _build_green_cursor(self) -> ImageTk.PhotoImage:
-        """Render a crisp 4x supersampled mint-green AI pointer cursor (real cursor size, tip at 3,2)."""
-        s = 4
+        """Render an 8x supersampled smooth rounded-lobe AI pointer matching the Skydive logo shape."""
+        s = 8
         sz = 30
-        img = Image.new("RGBA", (sz * s, sz * s), (0, 0, 0, 0))
+        W, H = sz * s, sz * s
+
+        def _cubic(p0, p1, p2, p3, n: int = 24):
+            pts = []
+            for i in range(n):
+                t = i / n
+                mt = 1.0 - t
+                x = mt**3 * p0[0] + 3 * mt**2 * t * p1[0] + 3 * mt * t**2 * p2[0] + t**3 * p3[0]
+                y = mt**3 * p0[1] + 3 * mt**2 * t * p1[1] + 3 * mt * t**2 * p2[1] + t**3 * p3[1]
+                pts.append((x * s, y * s))
+            return pts
+
+        def _pointer_poly(ox: float = 0.0, oy: float = 0.0):
+            # Exact smooth rounded organic triangle with concave inner notch (tip near 4,4)
+            segs = [
+                ((4.0, 9.2), (3.1, 4.4), (5.5, 2.8), (10.4, 4.2)),      # rounded top-left tip
+                ((10.4, 4.2), (16.5, 5.9), (21.6, 7.6), (23.6, 9.4)),   # top sweeping edge
+                ((23.6, 9.4), (26.2, 11.7), (25.1, 15.8), (21.2, 16.5)),# rounded right lobe
+                ((21.2, 16.5), (17.2, 17.2), (15.4, 18.6), (14.4, 22.3)),# smooth inner curve
+                ((14.4, 22.3), (13.3, 26.2), (9.3, 26.9), (7.6, 22.8)), # rounded bottom lobe
+                ((7.6, 22.8), (6.0, 18.9), (4.8, 13.7), (4.0, 9.2)),    # left sweeping edge
+            ]
+            out = []
+            for p0, p1, p2, p3 in segs:
+                out.extend(_cubic(
+                    (p0[0] + ox, p0[1] + oy),
+                    (p1[0] + ox, p1[1] + oy),
+                    (p2[0] + ox, p2[1] + oy),
+                    (p3[0] + ox, p3[1] + oy),
+                ))
+            return out
+
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        # Soft dark drop-shadow arrow for contrast on any wallpaper/app
-        shadow = [(4*s, 3*s), (4*s, 22*s), (9*s, 18*s), (13*s, 25*s), (16*s, 23.5*s), (12*s, 16.5*s), (19*s, 15.5*s)]
-        d.polygon(shadow, fill=(0, 0, 0, 120))
-        # Crisp mint-green arrow pointer with bright white border
-        pts = [(3*s, 2*s), (3*s, 21*s), (8*s, 17*s), (12*s, 24*s), (15*s, 22.5*s), (11*s, 15.5*s), (18*s, 14.5*s)]
-        d.polygon(pts, fill=(16, 185, 129, 255), outline=(255, 255, 255, 255), width=max(2, int(1.8 * s)))
+
+        # Soft drop shadow
+        sh_poly = _pointer_poly(1.0, 1.5)
+        d.polygon(sh_poly, fill=(0, 0, 0, 110))
+
+        # Crisp white outer border + vibrant mint-green organic body
+        main_poly = _pointer_poly(0.0, 0.0)
+        d.polygon(main_poly, fill=(255, 255, 255, 255))
+
+        # Build slightly inset mint-green mask with subtle vertical emerald gradient
+        mask = Image.new("L", (W, H), 0)
+        md = ImageDraw.Draw(mask)
+        inner_poly = _pointer_poly(0.0, 0.0)
+        md.polygon(inner_poly, fill=255)
+        # Shrink slightly by drawing a thin black border around the mask so white rim stays crisp
+        md.line(inner_poly + [inner_poly[0]], fill=0, width=int(2.4 * s), joint="curve")
+
+        grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gp = grad.load()
+        for y in range(H):
+            t = y / max(1, H - 1)
+            r = int(16 * (1 - t) + 6 * t)
+            g = int(185 * (1 - t) + 95 * t)
+            b = int(129 * (1 - t) + 70 * t)
+            for x in range(W):
+                gp[x, y] = (r, g, b, 255)
+        img.paste(grad, (0, 0), mask)
         return ImageTk.PhotoImage(img.resize((sz, sz), Image.Resampling.LANCZOS), master=self.win)
 
     def show_cursor(self, x: float, y: float, label: str = "", auto_hide_ms: int = 2400) -> None:
@@ -159,9 +212,9 @@ class TeachOverlay:
             self._cursor_anim_job = None
 
         sx, sy = self._cursor_pos
-        # Offset by exact tip position inside sprite (3, 2)
+        # Offset by exact rounded tip position inside sprite (4, 4)
         if self._cursor_item is None:
-            self._cursor_item = self.canvas.create_image(sx - 3, sy - 2, anchor="nw", image=self._cursor_img, tags="agent_cursor")
+            self._cursor_item = self.canvas.create_image(sx - 4, sy - 4, anchor="nw", image=self._cursor_img, tags="agent_cursor")
 
         def _pulse_ripple(cx: float, cy: float, step: int = 0) -> None:
             self.canvas.delete("agent_ripple")
@@ -182,7 +235,7 @@ class TeachOverlay:
             cy = sy + (y - sy) * ease
             self._cursor_pos = (cx, cy)
             if self._cursor_item is not None:
-                self.canvas.coords(self._cursor_item, cx - 3, cy - 2)
+                self.canvas.coords(self._cursor_item, cx - 4, cy - 4)
                 self.canvas.tag_raise(self._cursor_item)
             if step < total:
                 self._cursor_anim_job = self.win.after(12, lambda s=step + 1: _glide(s))
