@@ -288,14 +288,14 @@ class MySkydiveApp:
         drag_bar.bind("<ButtonPress-1>", self._start_drag)
         drag_bar.bind("<B1-Motion>", self._on_drag)
 
+        # Sticky footer bar packed FIRST with side="bottom" so tall pages NEVER clip Save / Start!
+        footer = tk.Frame(right, bg=SIDEBAR_BG, padx=24, pady=12)
+        footer.pack(side="bottom", fill="x")
+        tk.Frame(right, bg=DIVIDER, height=1).pack(side="bottom", fill="x")
+        self._bind_drag(footer)
+
         self.content = tk.Frame(right, bg=CONTENT_BG, padx=28, pady=8)
         self.content.pack(fill="both", expand=True)
-
-        # Sticky footer bar with Save + big Start My Skydive button
-        tk.Frame(right, bg=DIVIDER, height=1).pack(fill="x")
-        footer = tk.Frame(right, bg=SIDEBAR_BG, padx=24, pady=12)
-        footer.pack(fill="x")
-        self._bind_drag(footer)
 
         status_lbl = tk.Label(footer, textvariable=self.status_var, fg=FG_MUTED, bg=SIDEBAR_BG, font=("Segoe UI", 9))
         status_lbl.pack(side="left")
