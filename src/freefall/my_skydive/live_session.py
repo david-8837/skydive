@@ -34,7 +34,7 @@ from .logger import log_error, log_info
 from .memory import add_memory, build_memories_block, remove_memory
 from .overlay import DrawOp
 from .routines import find_routine
-from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
+from .runner import build_profile_block, capture_screen_jpeg, get_last_capture_rect, requires_confirmation
 from .settings import AppSettings, get_api_key
 from .shortcuts import (
     find_desktop_shortcut as _find_desktop_shortcut,
@@ -589,16 +589,18 @@ class RealTimeLiveSession:
                 return {"ok": False, "error": f"Could not open '{raw_name}': {exc}"}
 
         ops: list[ActionOp] = []
+        used_uia_full_screen = False
         if name == "click_at":
             x = float(args.get("x", 500))
             y = float(args.get("y", 500))
             target_desc = str(args.get("target", "")).strip()
-            # Fast persistent UIA worker (0 ms cold start once warmed up, password-safe).
+            # Fast persistent UIA worker (with filler-word cleanup, password-safe).
             # Falls straight through to Gemini's (x, y) if not found or still warming up.
             if target_desc:
                 uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
                 if uia_hit is not None:
                     x, y, _matched = uia_hit
+                    used_uia_full_screen = True
             btn = str(args.get("button", "left")).lower()
             kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
             ops.append(ActionOp(kind=kind, x=x, y=y))
@@ -622,10 +624,18 @@ class RealTimeLiveSession:
         else:
             return {"ok": False, "error": f"Unknown tool: {name}"}
 
+        cap_rect = None if used_uia_full_screen else get_last_capture_rect()
+        eff_ox = cap_rect["left"] if cap_rect else 0
+        eff_oy = cap_rect["top"] if cap_rect else 0
+        eff_w = cap_rect["width"] if cap_rect else self.screen_w
+        eff_h = cap_rect["height"] if cap_rect else self.screen_h
+
         count, msg, _ = execute_actions(
             ops,
-            screen_w=self.screen_w,
-            screen_h=self.screen_h,
+            screen_w=eff_w,
+            screen_h=eff_h,
+            origin_x=eff_ox,
+            origin_y=eff_oy,
             action_delay_s=self.settings.action_delay_s(),
             is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
             on_cursor=self.on_cursor,
@@ -690,6 +700,7 @@ class RealTimeLiveSession:
                 "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
+                "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() to get exact badges instead of guessing blindly. "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
                 + mode_guidance

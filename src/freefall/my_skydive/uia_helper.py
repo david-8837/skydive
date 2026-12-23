@@ -281,13 +281,39 @@ def stop_uia() -> None:
     _SHARED_WORKER.stop()
 
 
+def clean_uia_target(query: str) -> str:
+    """Strip filler words (e.g. 'the search button' -> 'search') so UIA matches more reliably."""
+    import re
+
+    q = (query or "").strip().strip("\"'")
+    if not q:
+        return ""
+    q = re.sub(r"^(?:the|a|an|click(?:\s+on)?|tap(?:\s+on)?|press)\s+", "", q, flags=re.I)
+    q = re.sub(
+        r"\s+(?:button|icon|tab|bar|link|field|box|input|menu\s+item|option|checkbox|tile)$",
+        "",
+        q,
+        flags=re.I,
+    )
+    return q.strip() or (query or "").strip()
+
+
 def find_element_center(
     query: str,
     screen_w: int = 1920,
     screen_h: int = 1080,
 ) -> tuple[float, float, str] | None:
-    """Instant UIA element lookup (returns None immediately if worker is still warming up)."""
-    return _SHARED_WORKER.find(query, screen_w=screen_w, screen_h=screen_h)
+    """Instant UIA element lookup with filler-word cleanup (returns None if still warming up)."""
+    raw = (query or "").strip()
+    if not raw:
+        return None
+    hit = _SHARED_WORKER.find(raw, screen_w=screen_w, screen_h=screen_h)
+    if hit is not None:
+        return hit
+    cleaned = clean_uia_target(raw)
+    if cleaned and cleaned.lower() != raw.lower():
+        return _SHARED_WORKER.find(cleaned, screen_w=screen_w, screen_h=screen_h)
+    return None
 
 
 def list_interactive_elements(

@@ -56,6 +56,14 @@ class RunResult:
     mode_used: str = "screenshot"
 
 
+_LAST_CAPTURE_RECT: dict[str, int] | None = None
+
+
+def get_last_capture_rect() -> dict[str, int] | None:
+    """Return the exact screen rect {'left','top','width','height'} of the latest capture."""
+    return dict(_LAST_CAPTURE_RECT) if _LAST_CAPTURE_RECT else None
+
+
 def capture_screen_jpeg(
     max_width: int = 1280,
     quality: int = 75,
@@ -67,6 +75,7 @@ def capture_screen_jpeg(
     Privacy guarantee: when `private_app` is set and no matching window is found,
     raises RuntimeError instead of falling back to the full screen.
     """
+    global _LAST_CAPTURE_RECT
     import mss
     from PIL import Image
     from .window_tools import get_active_monitor_rect, get_window_rect
@@ -81,6 +90,12 @@ def capture_screen_jpeg(
 
     with mss.mss() as sct:
         mon = region or get_active_monitor_rect() or (sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0])
+        _LAST_CAPTURE_RECT = {
+            "left": int(mon["left"]),
+            "top": int(mon["top"]),
+            "width": int(mon["width"]),
+            "height": int(mon["height"]),
+        }
         raw = sct.grab(mon)
         img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
         orig_w, orig_h = img.size

@@ -73,10 +73,17 @@ class ActionOp:
 _NUM = r"(-?\d+(?:\.\d+)?)"
 
 
-def norm_to_screen(x: float, y: float, screen_w: int, screen_h: int) -> tuple[int, int]:
-    """Convert 0-1000 normalized coordinates to clamped screen pixels."""
-    sx = int(round((max(0.0, min(1000.0, x)) / 1000.0) * max(1, screen_w - 1)))
-    sy = int(round((max(0.0, min(1000.0, y)) / 1000.0) * max(1, screen_h - 1)))
+def norm_to_screen(
+    x: float,
+    y: float,
+    screen_w: int,
+    screen_h: int,
+    origin_x: int = 0,
+    origin_y: int = 0,
+) -> tuple[int, int]:
+    """Convert 0-1000 normalized coordinates to clamped screen pixels within the captured region."""
+    sx = int(origin_x) + int(round((max(0.0, min(1000.0, x)) / 1000.0) * max(1, screen_w - 1)))
+    sy = int(origin_y) + int(round((max(0.0, min(1000.0, y)) / 1000.0) * max(1, screen_h - 1)))
     return sx, sy
 
 
@@ -387,6 +394,8 @@ def execute_actions(
     *,
     screen_w: int,
     screen_h: int,
+    origin_x: int = 0,
+    origin_y: int = 0,
     action_delay_s: float,
     is_stopped: Callable[[], bool],
     on_cursor: Callable[[int, int, str], None] | None = None,
@@ -434,7 +443,7 @@ def execute_actions(
             continue
 
         if op.kind in ("click", "double", "right", "move", "scroll"):
-            sx, sy = norm_to_screen(op.x, op.y, screen_w, screen_h)
+            sx, sy = norm_to_screen(op.x, op.y, screen_w, screen_h, origin_x=origin_x, origin_y=origin_y)
             if on_cursor:
                 on_cursor(sx, sy, op.kind)
                 if not dry_run and op.kind in ("click", "double", "right"):

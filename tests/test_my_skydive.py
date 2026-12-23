@@ -496,3 +496,22 @@ def test_privacy_browser_check_mic_cleanup_logger_and_routines(tmp_path):
         api_key="test",
     )
     assert sess._execute_tool_call("run_routine", {"name": "Study mode"})["ok"] is False
+
+
+def test_click_accuracy_region_mapping_and_uia_target_cleanup():
+    from freefall.my_skydive.executor import norm_to_screen
+    from freefall.my_skydive.uia_helper import clean_uia_target
+
+    # Multi-monitor / private_app region offset mapping
+    sx, sy = norm_to_screen(500, 500, 1920, 1080, origin_x=1920, origin_y=0)
+    assert sx == 1920 + 960
+    assert sy == 540
+
+    sx0, sy0 = norm_to_screen(0, 0, 800, 600, origin_x=100, origin_y=200)
+    assert (sx0, sy0) == (100, 200)
+
+    # Filler-word stripping so UIA matches more buttons
+    assert clean_uia_target("the Search button") == "Search"
+    assert clean_uia_target("Click on Sign in link") == "Sign in"
+    assert clean_uia_target("Address bar") == "Address"
+    assert clean_uia_target("Back") == "Back"
