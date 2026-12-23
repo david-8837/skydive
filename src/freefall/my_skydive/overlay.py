@@ -184,11 +184,8 @@ class TeachOverlay:
         img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
 
-        # Soft drop shadow
-        sh_poly = _pointer_poly(1.0, 1.5)
-        d.polygon(sh_poly, fill=(0, 0, 0, 110))
-
-        # Crisp white outer border + vibrant mint-green organic body
+        # Crisp white outer border + vibrant mint-green organic body (no semi-transparent shadow
+        # because TeachOverlay uses 1-bit colorkey transparency where partial black renders as a halo!)
         main_poly = _pointer_poly(0.0, 0.0)
         d.polygon(main_poly, fill=(255, 255, 255, 255))
 
@@ -197,7 +194,6 @@ class TeachOverlay:
         md = ImageDraw.Draw(mask)
         inner_poly = _pointer_poly(0.0, 0.0)
         md.polygon(inner_poly, fill=255)
-        # Shrink slightly by drawing a thin black border around the mask so white rim stays crisp
         md.line(inner_poly + [inner_poly[0]], fill=0, width=int(2.4 * s), joint="curve")
 
         grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -210,7 +206,18 @@ class TeachOverlay:
             for x in range(W):
                 gp[x, y] = (r, g, b, 255)
         img.paste(grad, (0, 0), mask)
-        return ImageTk.PhotoImage(img.resize((sz, sz), Image.Resampling.LANCZOS), master=self.win)
+
+        # Resize with LANCZOS, then hard-clean low-alpha fringe pixels so zero black halo ever appears
+        out = img.resize((sz, sz), Image.Resampling.LANCZOS)
+        opx = out.load()
+        for y in range(sz):
+            for x in range(sz):
+                r, g, b, a = opx[x, y]
+                if a < 170:
+                    opx[x, y] = (0, 0, 0, 0)
+                else:
+                    opx[x, y] = (r, g, b, 255)
+        return ImageTk.PhotoImage(out, master=self.win)
 
     def show_cursor(self, x: float, y: float, label: str = "", auto_hide_ms: int = 2400) -> None:
         """Smoothly glide My Skydive's independent green AI cursor to (x, y) with a click ripple."""
