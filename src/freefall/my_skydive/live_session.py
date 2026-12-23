@@ -634,6 +634,16 @@ class RealTimeLiveSession:
                             pts.append((float(p[0]), float(p[1])))
                         except (TypeError, ValueError):
                             continue
+                # Smooth sharp polygon corners into natural hand-drawn curves (Chaikin pass)
+                if len(pts) >= 3:
+                    sm = [pts[0]]
+                    for i in range(len(pts) - 1):
+                        x0, y0 = pts[i]
+                        x1, y1 = pts[i + 1]
+                        sm.append((0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1))
+                        sm.append((0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1))
+                    sm.append(pts[-1])
+                    pts = sm
                 if pts:
                     parsed.append(tuple(pts))
             if not parsed:
@@ -994,6 +1004,7 @@ class RealTimeLiveSession:
                 "You are My Skydive, a warm, fast, helpful real-time Windows voice desktop agent. "
                 "Always reply in English unless the user asks for another language. "
                 "REPLY STYLE: Speak naturally and briefly (1 short sentence). "
+                "Say it ONCE clearly and stop — NEVER repeat the same phrase or word twice or three times in a row. "
                 "Say things like 'Opened YouTube for you.', 'Done.', 'Scrolled down.', 'Got it, I'll remember that.' "
                 "NEVER narrate mechanics or say 'I clicked', 'I double-clicked', 'I used the tool', 'the shortcut will open shortly', or mention coordinates. "
                 "Call the matching tool immediately without narration. "
@@ -1012,7 +1023,7 @@ class RealTimeLiveSession:
                 "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
-                "When the user asks you to draw a common picture (smiley face, heart, star, house, sun, flower, cat, stick figure, cloud, checkmark), "
+                "When the user asks you to draw a common picture (" + ", ".join(AVAILABLE_SKETCHES) + "), "
                 "ALWAYS call draw_sketch(name, x, y, size, color) first so it looks smooth and hand-drawn! "
                 "Only use draw_path for custom shapes not in draw_sketch. Never pretend a single circle is a smiley face. "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
@@ -1300,10 +1311,19 @@ class RealTimeLiveSession:
 
                                 out_tr = sc.get("outputTranscription") or {}
                                 if out_tr.get("text"):
-                                    saw_out_transcript = True
-                                    turn_buf.append(out_tr["text"])
-                                    self.on_status("Speaking")
-                                    self.on_reply("".join(turn_buf).strip())
+                                    chunk = out_tr["text"]
+                                    # Guard against duplicate/cumulative echo chunks repeating the same phrase
+                                    so_far = "".join(turn_buf)
+                                    norm_c = chunk.strip().lower()
+                                    if norm_c and norm_c in so_far.lower() and len(norm_c) >= 10:
+                                        pass
+                                    elif so_far.endswith(chunk) and len(chunk.strip()) >= 3:
+                                        pass
+                                    else:
+                                        saw_out_transcript = True
+                                        turn_buf.append(chunk)
+                                        self.on_status("Speaking")
+                                        self.on_reply("".join(turn_buf).strip())
                                 elif not saw_out_transcript and part_text_buf:
                                     self.on_status("Speaking")
                                     self.on_reply("".join(part_text_buf).strip())

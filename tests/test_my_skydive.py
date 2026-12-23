@@ -747,4 +747,5 @@ def test_hand_drawn_sketches_library():
                 assert 20.0 <= x <= 980.0 and 20.0 <= y <= 980.0
 
     assert len(build_sketch("smiley face")) == 6
+    assert len(build_sketch("ice cream")) == 10
     assert build_sketch("nonexistent_thing_xyz") is None

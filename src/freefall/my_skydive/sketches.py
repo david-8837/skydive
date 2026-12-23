@@ -220,6 +220,60 @@ def _sketch_checkmark(cx: float, cy: float, s: float) -> list[Stroke]:
     ]
 
 
+def _sketch_ice_cream(cx: float, cy: float, s: float) -> list[Stroke]:
+    """Cute hand-drawn ice cream cone: waffle criss-cross, fluffy wavy scoop, highlight & cherry!"""
+    rx, ry = s * 0.42, s * 0.62
+    scoop_cy = cy - s * 0.28
+    cone_top = scoop_cy + ry * 0.34
+    cone_bot = cy + s * 0.92
+    cone_l = cx - rx * 0.86
+    cone_r = cx + rx * 0.86
+    return [
+        # Soft rounded top scoop dome
+        _arc(cx, scoop_cy, rx, ry * 0.86, 188, 352, steps=34, wobble=1.1, seed=121),
+        # Wavy scalloped cream rim along the bottom of the scoop
+        _wobble_stroke(
+            _arc(cx + rx * 0.62, cone_top - ry * 0.04, rx * 0.28, ry * 0.22, -10, 170, steps=12, wobble=0.5, seed=122)
+            + _arc(cx + rx * 0.18, cone_top + ry * 0.04, rx * 0.24, ry * 0.20, 0, 180, steps=12, wobble=0.5, seed=123)
+            + _arc(cx - rx * 0.26, cone_top + ry * 0.02, rx * 0.24, ry * 0.20, 0, 180, steps=12, wobble=0.5, seed=124)
+            + _arc(cx - rx * 0.66, cone_top - ry * 0.04, rx * 0.22, ry * 0.18, 0, 190, steps=10, wobble=0.5, seed=125),
+            amp=0.3, seed=126,
+        ),
+        # Glossy curved shine mark on the scoop
+        _arc(cx - rx * 0.28, scoop_cy - ry * 0.16, rx * 0.34, ry * 0.32, 200, 260, steps=12, wobble=0.3, seed=127),
+        # Cute cherry on top + curved stem
+        _arc(cx + rx * 0.06, scoop_cy - ry * 0.92, rx * 0.18, ry * 0.24, 0, 360, steps=16, wobble=0.3, seed=128),
+        _arc(cx + rx * 0.36, scoop_cy - ry * 1.15, rx * 0.30, ry * 0.32, 165, 255, steps=10, wobble=0.3, seed=129),
+        # Waffle cone outline
+        _wobble_stroke([(cone_l, cone_top + ry * 0.08), (cx, cone_bot), (cone_r, cone_top + ry * 0.08)], amp=0.9, seed=130),
+        # Criss-cross waffle lines inside the cone
+        _line(cone_l + rx * 0.20, cone_top + ry * 0.34, cx + rx * 0.44, cone_top + ry * 0.80, steps=6, wobble=0.4, seed=131),
+        _line(cone_l + rx * 0.48, cone_top + ry * 0.72, cx + rx * 0.20, cone_top + ry * 1.12, steps=6, wobble=0.4, seed=132),
+        _line(cone_r - rx * 0.20, cone_top + ry * 0.34, cx - rx * 0.44, cone_top + ry * 0.80, steps=6, wobble=0.4, seed=133),
+        _line(cone_r - rx * 0.48, cone_top + ry * 0.72, cx - rx * 0.20, cone_top + ry * 1.12, steps=6, wobble=0.4, seed=134),
+    ]
+
+
+def _sketch_moon(cx: float, cy: float, s: float) -> list[Stroke]:
+    rx, ry = s * 0.56, s * 0.92
+    return [
+        _arc(cx, cy, rx, ry, 48, 312, steps=36, wobble=1.0, seed=141),
+        _arc(cx + rx * 0.34, cy, rx * 0.78, ry * 0.76, 118, 242, steps=28, wobble=1.0, seed=142),
+    ]
+
+
+def _sketch_tree(cx: float, cy: float, s: float) -> list[Stroke]:
+    rx, ry = s * 0.46, s * 0.62
+    top_y = cy - s * 0.28
+    return [
+        _wobble_stroke([(cx - s * 0.10, top_y + ry * 0.65), (cx - s * 0.12, cy + s * 0.85), (cx + s * 0.12, cy + s * 0.85), (cx + s * 0.10, top_y + ry * 0.65)], amp=0.8, seed=151),
+        _arc(cx, top_y - ry * 0.28, rx * 0.78, ry * 0.68, 175, 365, steps=20, wobble=1.0, seed=152),
+        _arc(cx - rx * 0.52, top_y + ry * 0.18, rx * 0.52, ry * 0.48, 70, 295, steps=18, wobble=0.9, seed=153),
+        _arc(cx + rx * 0.52, top_y + ry * 0.18, rx * 0.52, ry * 0.48, -115, 110, steps=18, wobble=0.9, seed=154),
+        _line(cx - rx * 0.52, top_y + ry * 0.62, cx + rx * 0.52, top_y + ry * 0.62, steps=8, wobble=0.8, seed=155),
+    ]
+
+
 SKETCH_BUILDERS = {
     "smiley": _sketch_smiley,
     "smile": _sketch_smiley,
@@ -242,9 +296,19 @@ SKETCH_BUILDERS = {
     "checkmark": _sketch_checkmark,
     "check": _sketch_checkmark,
     "tick": _sketch_checkmark,
+    "ice_cream": _sketch_ice_cream,
+    "icecream": _sketch_ice_cream,
+    "ice_cream_cone": _sketch_ice_cream,
+    "cone": _sketch_ice_cream,
+    "moon": _sketch_moon,
+    "crescent": _sketch_moon,
+    "tree": _sketch_tree,
 }
 
-AVAILABLE_SKETCHES = ("smiley", "heart", "star", "house", "sun", "flower", "cat", "stick_figure", "cloud", "checkmark")
+AVAILABLE_SKETCHES = (
+    "smiley", "heart", "star", "house", "sun", "flower", "cat",
+    "stick_figure", "cloud", "checkmark", "ice_cream", "moon", "tree",
+)
 
 
 def build_sketch(name: str, cx: float = 500.0, cy: float = 520.0, size: float = 130.0) -> list[Stroke] | None:
