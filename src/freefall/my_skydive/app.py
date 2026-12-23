@@ -37,6 +37,7 @@ from .settings import (
     set_external_api_key,
 )
 from .voice import list_input_devices, resolve_input_device
+from .voice_preview import preview_voice_async
 from .wake import LocalWakeWordListener
 from .theme import (
     AMBER,
@@ -995,9 +996,11 @@ class MySkydiveApp:
                 for vname in voices:
                     lbl = VOICE_LABELS[vname]
                     is_sel = (lbl == cur)
+                    row_f = tk.Frame(col, bg="#26282E")
+                    row_f.pack(fill="x", pady=2)
                     rw, rh = 112, 30
-                    rc = tk.Canvas(col, width=rw, height=rh, bg="#26282E", highlightthickness=0, cursor="hand2")
-                    rc.pack(pady=2)
+                    rc = tk.Canvas(row_f, width=rw, height=rh, bg="#26282E", highlightthickness=0, cursor="hand2")
+                    rc.pack(side="left")
                     img_sel = ImageTk.PhotoImage(_round_rect_img(rw, rh, 8, "#2B4666", "#3B82F6", 1, "#26282E"), master=pop)
                     img_idle = ImageTk.PhotoImage(_round_rect_img(rw, rh, 8, "#2F3239", "#2F3239", 0, "#26282E"), master=pop)
                     img_hov = ImageTk.PhotoImage(_round_rect_img(rw, rh, 8, "#3B3E47", "#4D525E", 1, "#26282E"), master=pop)
@@ -1010,6 +1013,30 @@ class MySkydiveApp:
                         rc.bind("<Enter>", lambda _ev, c=rc, i=bi, im=img_hov: c.itemconfigure(i, image=im))
                         rc.bind("<Leave>", lambda _ev, c=rc, i=bi, im=img_idle: c.itemconfigure(i, image=im))
                     rc.bind("<Button-1>", lambda _ev, l=lbl: _select(l))
+
+                    # Tiny instant voice preview ▶ button
+                    pw_b = 26
+                    pb = tk.Canvas(row_f, width=pw_b, height=rh, bg="#26282E", highlightthickness=0, cursor="hand2")
+                    pb.pack(side="left", padx=(3, 0))
+                    pb_idle = ImageTk.PhotoImage(_round_rect_img(pw_b, rh, 7, "#2F3239", "#2F3239", 0, "#26282E"), master=pop)
+                    pb_hov = ImageTk.PhotoImage(_round_rect_img(pw_b, rh, 7, "#3B4A5E", "#60A5FA", 1, "#26282E"), master=pop)
+                    pb._imgs = (pb_idle, pb_hov)  # type: ignore[attr-defined]
+                    pbi = pb.create_image(0, 0, anchor="nw", image=pb_idle)
+                    pbt = pb.create_text(pw_b // 2 + 1, rh // 2, text="▶", fill="#93C5FD", font=("Segoe UI", 8))
+
+                    def _do_preview(_ev, vn=vname, btn=pb, txt_i=pbt):
+                        if btn.winfo_exists():
+                            btn.itemconfigure(txt_i, text="…")
+                        def _done(ok: bool, _msg: str, b=btn, ti=txt_i):
+                            try:
+                                self.root.after(0, lambda: b.winfo_exists() and b.itemconfigure(ti, text="▶" if ok else "!"))
+                            except Exception:
+                                pass
+                        preview_voice_async(vn, on_done=_done)
+
+                    pb.bind("<Enter>", lambda _ev, c=pb, i=pbi, im=pb_hov: c.itemconfigure(i, image=im))
+                    pb.bind("<Leave>", lambda _ev, c=pb, i=pbi, im=pb_idle: c.itemconfigure(i, image=im))
+                    pb.bind("<Button-1>", _do_preview)
 
             pop.update_idletasks()
             pw, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()

@@ -791,6 +791,45 @@ def test_voice_name_setting_and_gemini_live_speech_config():
         "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Zephyr"}}
     }
 
+
+def test_pc_tools_and_voice_preview_safety(monkeypatch, tmp_path):
+    from freefall.my_skydive import pc_tools
+    from freefall.my_skydive.live_session import build_live_tools
+    from freefall.my_skydive.voice_preview import preview_voice_async
+
+    do_names = {t.name for t in build_live_tools("do_it")}
+    assert {
+        "set_dark_mode", "open_file_or_folder", "pc_power_action",
+        "video_player_control", "read_selected_text",
+    }.issubset(do_names)
+
+    # File finder finds exact matching file
+    docs = tmp_path / "Docs"
+    docs.mkdir()
+    resume = docs / "David_Resume_2026.pdf"
+    resume.write_bytes(b"pdf")
+    assert pc_tools.find_file_or_folder("resume", search_dirs=[docs]) == resume
+    assert pc_tools.find_file_or_folder("missing-xyz", search_dirs=[docs]) is None
+
+    # Destructive actions respect confirmation refusal
+    ok_bin, msg_bin = pc_tools.pc_power_action("empty_recycle_bin", confirm_fn=lambda _q: False)
+    assert ok_bin is False and "Cancelled" in msg_bin
+    ok_slp, msg_slp = pc_tools.pc_power_action("sleep", confirm_fn=lambda _q: False)
+    assert ok_slp is False and "Cancelled" in msg_slp
+
+    # Video player shortcuts fire expected keys
+    pressed = []
+    monkeypatch.setattr(pc_tools, "_win32_press_combo", lambda k: pressed.append(k))
+    monkeypatch.setattr(pc_tools.time, "sleep", lambda _s: None)
+    assert pc_tools.video_player_control("forward_30")[0] is True
+    assert pressed == ["l", "l", "l"]
+
+    # Voice preview safely reports missing key without crashing
+    done_args = []
+    monkeypatch.setattr("freefall.my_skydive.voice_preview.get_api_key", lambda _p: "")
+    preview_voice_async("Aoede", on_done=lambda ok, m: done_args.append((ok, m)))
+    assert done_args and done_args[0][0] is False
+
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
     from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta

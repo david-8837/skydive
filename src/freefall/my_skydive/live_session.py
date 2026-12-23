@@ -42,6 +42,13 @@ from .logger import log_error, log_info
 from .memory import add_memory, build_memories_block, remove_memory
 from .overlay import DrawOp
 from .retry_guard import RetryTracker
+from .pc_tools import (
+    open_file_or_folder,
+    pc_power_action,
+    read_selected_text,
+    set_dark_mode,
+    video_player_control,
+)
 from .routines import find_routine
 from .runner import build_profile_block, capture_screen_jpeg, get_last_capture_rect, requires_confirmation
 from .settings import AppSettings, get_api_key
@@ -515,6 +522,56 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
             description="Cancel all active timers.",
             parameters={"type": "object", "properties": {}},
         ),
+        ToolSpec(
+            name="set_dark_mode",
+            description="Turn Windows dark mode on, off (light mode), or toggle it immediately.",
+            parameters={
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": ["dark", "light", "toggle"]}},
+                "required": ["mode"],
+            },
+        ),
+        ToolSpec(
+            name="open_file_or_folder",
+            description="Find and open a user file or folder (e.g. 'downloads', 'documents', 'pictures', 'latest screenshot', 'resume').",
+            parameters={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        ),
+        ToolSpec(
+            name="pc_power_action",
+            description="Run a basic PC action: 'lock', 'sleep' (asks confirmation), 'empty_recycle_bin' (asks confirmation), or 'screenshot_open' (capture and open).",
+            parameters={
+                "type": "object",
+                "properties": {"action": {"type": "string", "enum": ["lock", "sleep", "empty_recycle_bin", "screenshot_open"]}},
+                "required": ["action"],
+            },
+        ),
+        ToolSpec(
+            name="video_player_control",
+            description="Control active video player (YouTube/VLC/browser): forward_10, back_10, forward_30, back_30, fullscreen, mute_video, captions, theater, speed_up, speed_down.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "forward_10", "back_10", "forward_30", "back_30",
+                            "fullscreen", "mute_video", "captions", "theater",
+                            "speed_up", "speed_down",
+                        ],
+                    }
+                },
+                "required": ["action"],
+            },
+        ),
+        ToolSpec(
+            name="read_selected_text",
+            description="Read the text currently highlighted/selected by the user in any app so you can summarize, translate, fix grammar, or rewrite it.",
+            parameters={"type": "object", "properties": {}},
+        ),
     ]
 
 
@@ -865,6 +922,31 @@ class RealTimeLiveSession:
         if name == "cancel_timers":
             n = self._timers.cancel_all()
             return {"ok": True, "result": f"Cancelled {n} timer(s)."}
+
+        if name == "set_dark_mode":
+            ok, msg = set_dark_mode(str(args.get("mode", "toggle")))
+            return {"ok": ok, "result": msg}
+
+        if name == "open_file_or_folder":
+            ok, msg = open_file_or_folder(str(args.get("query", "")))
+            if ok:
+                time.sleep(0.3)
+                self._force_frame.set()
+            return {"ok": ok, "result": msg}
+
+        if name == "pc_power_action":
+            ok, msg = pc_power_action(str(args.get("action", "")), confirm_fn=self.confirm_fn)
+            return {"ok": ok, "result": msg}
+
+        if name == "video_player_control":
+            ok, msg = video_player_control(str(args.get("action", "")))
+            if ok:
+                self._force_frame.set()
+            return {"ok": ok, "result": msg}
+
+        if name == "read_selected_text":
+            ok, txt = read_selected_text()
+            return {"ok": ok, "text": txt if ok else "", "result": txt[:1500] if ok else txt}
 
         if name == "wait_for_ui":
             try:
@@ -1264,7 +1346,7 @@ class RealTimeLiveSession:
                 "ALWAYS call draw_sketch(name, x, y, size, color) first so it looks smooth and hand-drawn! "
                 "Only use draw_path for custom shapes not in draw_sketch. Never pretend a single circle is a smiley face. "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
-                "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
+                "Use media_control for play/pause/next/previous track; video_player_control for skip 10s/30s, fullscreen, mute video, captions, theater, or speed; set_dark_mode for dark/light mode; open_file_or_folder for Downloads/Documents/latest screenshot/files; pc_power_action for lock/sleep/empty recycle bin/screenshot_open; read_selected_text when the user asks to summarize/translate/fix highlighted text; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
                 "If a target button or icon is very small or dense, use click_mark(mark_id) from your private numbered screenshot copy automatically. Only ask the user in plain words if two visible items truly match the same name. "
                 "HIDDEN SET-OF-MARK RULE (SILENT): Screenshots sent to you contain tiny numbered green badges added ONLY on your copy (the user cannot see them). Inside apps, menus, and search results, ALWAYS use click_mark(mark_id) automatically to click controls. NEVER call show_numbers, NEVER ask the user to use numbers, NEVER tell the user you are using numbers, and NEVER mention, read aloud, or refer to any hidden mark number in voice, chat, or on screen. Just silently click and complete the task. "
                 "NATURAL SPEECH & AMBIGUITY: If the user says 'click that button' or 'open that', use our conversation and the provided mouse position context. "
