@@ -48,6 +48,7 @@ from .shortcuts import (
     get_desktop_and_start_menu_dirs as _get_desktop_and_start_menu_dirs,
     score_shortcut_match as _score_shortcut_match,
 )
+from .sketches import AVAILABLE_SKETCHES, build_sketch
 from .system_controls import get_system_info, media_control, open_quick_setting, set_brightness, set_volume
 from .timers import TimerManager
 from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
@@ -125,6 +126,25 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                     "label": {"type": "string", "description": "Short text label or note"},
                 },
                 "required": ["kind", "x", "y"],
+            },
+        ),
+        ToolSpec(
+            name="draw_sketch",
+            description=(
+                "Draw a smooth, natural hand-drawn picture live stroke-by-stroke with the AI cursor! "
+                "Best for common requests like: " + ", ".join(AVAILABLE_SKETCHES) + ". "
+                "ALWAYS prefer draw_sketch over draw_path for any of these subjects so the proportions look human and crisp."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Sketch name: smiley, heart, star, house, sun, flower, cat, stick_figure, cloud, checkmark"},
+                    "x": {"type": "number", "description": "Center X (0-1000, default 500)"},
+                    "y": {"type": "number", "description": "Center Y (0-1000, default 520)"},
+                    "size": {"type": "number", "description": "Size (60-240, default 130)"},
+                    "color": {"type": "string", "description": "Optional hex color like '#FFD60A' or '#34D399'"},
+                },
+                "required": ["name"],
             },
         ),
         ToolSpec(
@@ -545,7 +565,7 @@ class RealTimeLiveSession:
             return {"ok": False, "error": "Stopped or paused by user."}
 
         # Hard code-level guard: Show-me mode can only draw, manage memories, or show/hide number labels.
-        _show_me_allowed = ("draw_mark", "draw_path", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers")
+        _show_me_allowed = ("draw_mark", "draw_sketch", "draw_path", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers")
         if self.settings.mode == "show_me" and name not in _show_me_allowed:
             return {"ok": False, "error": "Blocked: Show me how mode is draw-only."}
 
@@ -584,6 +604,22 @@ class RealTimeLiveSession:
             if removed > 0 and self.on_memory_changed:
                 self.on_memory_changed()
             return {"ok": True, "result": f"Forgot {removed} matching memory item(s)."}
+
+        if name == "draw_sketch":
+            sketch_name = str(args.get("name", "")).strip()
+            cx = float(args.get("x", 500))
+            cy = float(args.get("y", 520))
+            sz = float(args.get("size", 130))
+            color = str(args.get("color", "")).strip()
+            strokes = build_sketch(sketch_name, cx=cx, cy=cy, size=sz)
+            if not strokes:
+                return {
+                    "ok": False,
+                    "error": f"Unknown sketch '{sketch_name}'. Available: {', '.join(AVAILABLE_SKETCHES)}. Use draw_path for custom sketches.",
+                }
+            if self.on_draw:
+                self.on_draw([DrawOp(kind="stroke", args=tuple(tuple(s) for s in strokes), color=color, width=4)])
+            return {"ok": True, "result": f"Drawing a hand-drawn {sketch_name} live on screen."}
 
         if name == "draw_path":
             raw_strokes = args.get("strokes") or []
@@ -976,9 +1012,9 @@ class RealTimeLiveSession:
                 "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
-                "When the user asks you to draw a picture (smiley face, heart, star, stick figure, house, diagram, etc.), "
-                "ALWAYS call draw_path with multiple clean [x, y] strokes so MySkydive actually draws it live stroke-by-stroke with the cursor! "
-                "Never pretend a single circle is a smiley face. "
+                "When the user asks you to draw a common picture (smiley face, heart, star, house, sun, flower, cat, stick figure, cloud, checkmark), "
+                "ALWAYS call draw_sketch(name, x, y, size, color) first so it looks smooth and hand-drawn! "
+                "Only use draw_path for custom shapes not in draw_sketch. Never pretend a single circle is a smiley face. "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
                 "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() or ASK the user instead of guessing blindly. "

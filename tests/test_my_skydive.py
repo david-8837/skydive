@@ -247,7 +247,7 @@ def test_live_tools_respect_mode_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
 
     show_names = {t.name for t in build_live_tools("show_me")}
-    assert show_names == {"draw_mark", "draw_path", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers"}
+    assert show_names == {"draw_mark", "draw_sketch", "draw_path", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers"}
 
     do_names = {t.name for t in build_live_tools("do_it")}
     assert {
@@ -733,3 +733,18 @@ def test_draw_path_live_strokes():
     assert drawn_ops[0].color == "#34D399"
     assert drawn_ops[0].width == 5
     assert len(drawn_ops[0].args) == 3
+
+
+def test_hand_drawn_sketches_library():
+    from freefall.my_skydive.sketches import AVAILABLE_SKETCHES, build_sketch
+
+    for name in AVAILABLE_SKETCHES:
+        strokes = build_sketch(name, cx=500, cy=500, size=130)
+        assert strokes is not None and len(strokes) >= 1
+        for st in strokes:
+            assert len(st) >= 2
+            for x, y in st:
+                assert 20.0 <= x <= 980.0 and 20.0 <= y <= 980.0
+
+    assert len(build_sketch("smiley face")) == 6
+    assert build_sketch("nonexistent_thing_xyz") is None
