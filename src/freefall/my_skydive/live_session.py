@@ -52,6 +52,7 @@ from .system_controls import get_system_info, media_control, open_quick_setting,
 from .timers import TimerManager
 from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
 from .voice import resolve_input_device
+from .zoom_refine import capture_diff_thumb, compute_screen_change, refine_click_with_zoom
 from .window_tools import (
     arrange_side_by_side,
     browser_tab_combo,
@@ -761,17 +762,34 @@ class RealTimeLiveSession:
 
         ops: list[ActionOp] = []
         used_uia_full_screen = False
+        click_method = "vision"
+        cap_rect_hint = get_last_capture_rect()
         if name == "click_at":
             x = float(args.get("x", 500))
             y = float(args.get("y", 500))
             target_desc = str(args.get("target", "")).strip()
-            # Fast persistent UIA worker (with filler-word cleanup, password-safe).
-            # Falls straight through to Gemini's (x, y) if not found or still warming up.
+            # 1) Windows UI Automation first (Per-Monitor DPI-aware v2, filler-word cleanup, password-safe)
             if target_desc:
                 uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
                 if uia_hit is not None:
                     x, y, _matched = uia_hit
                     used_uia_full_screen = True
+                    click_method = "uia"
+                elif self._api_key:
+                    # 2) Zoomed second look: 1:1 320x320 physical crop around initial guess
+                    ox = cap_rect_hint["left"] if cap_rect_hint else 0
+                    oy = cap_rect_hint["top"] if cap_rect_hint else 0
+                    rw = cap_rect_hint["width"] if cap_rect_hint else self.screen_w
+                    rh = cap_rect_hint["height"] if cap_rect_hint else self.screen_h
+                    guess_sx, guess_sy = norm_to_screen(x, y, rw, rh, origin_x=ox, origin_y=oy)
+                    ref_sx, ref_sy, refined = refine_click_with_zoom(
+                        guess_sx, guess_sy, target_desc, self._api_key,
+                        screen_w=rw, screen_h=rh, origin_x=ox, origin_y=oy,
+                    )
+                    if refined:
+                        x = ((ref_sx - ox) / max(1, rw - 1)) * 1000.0
+                        y = ((ref_sy - oy) / max(1, rh - 1)) * 1000.0
+                        click_method = "zoom_refine"
             btn = str(args.get("button", "left")).lower()
             kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
             ops.append(ActionOp(kind=kind, x=x, y=y))
@@ -817,7 +835,10 @@ class RealTimeLiveSession:
         if count > 0 and name in ("click_at", "press_key", "type_text"):
             time.sleep(0.35 if name == "press_key" else 0.25)
             self._force_frame.set()
-        return {"ok": count > 0, "result": msg or f"Ran {name} ({count} step)."}
+        res = {"ok": count > 0, "result": msg or f"Ran {name} ({count} step)."}
+        if name == "click_at":
+            res["click_method"] = click_method
+        return res
 
     async def _run(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -1086,20 +1107,35 @@ class RealTimeLiveSession:
                                 if tc and isinstance(tc, dict):
                                     responses = []
                                     did_ui_action = False
+                                    verify_tools = (
+                                        "open_app", "web_search", "click_at", "click_number",
+                                        "type_text", "press_key", "scroll_screen",
+                                        "manage_window", "browser_tab", "arrange_side_by_side",
+                                        "run_routine", "wait_for_ui",
+                                    )
                                     for call in tc.get("functionCalls") or []:
                                         call_id = call.get("id", "")
                                         fname = call.get("name", "")
                                         fargs = call.get("args") or {}
                                         self.on_status(f"Doing: {fname}")
+                                        before_thumb = None
+                                        if fname in verify_tools:
+                                            before_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
                                         result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
+                                        if fname in verify_tools and before_thumb is not None:
+                                            after_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
+                                            changed, delta = compute_screen_change(before_thumb, after_thumb)
+                                            result = dict(result)
+                                            result["screen_changed"] = changed
+                                            result["change_score"] = delta
+                                            result["verification"] = (
+                                                "Screen updated after action."
+                                                if changed
+                                                else "No visible screen change — the target may have missed or be still loading."
+                                            )
                                         if fname not in ("remember_fact", "forget_fact", "read_clipboard"):
                                             record_action(fname, str(result.get("result") or result.get("error") or ""), ok=bool(result.get("ok")))
-                                        if result.get("ok") and fname in (
-                                            "open_app", "web_search", "click_at", "click_number",
-                                            "type_text", "press_key", "scroll_screen",
-                                            "manage_window", "browser_tab", "arrange_side_by_side",
-                                            "run_routine", "wait_for_ui",
-                                        ):
+                                        if result.get("ok") and fname in verify_tools:
                                             did_ui_action = True
                                             result = dict(result)
                                             result["next_step_rule"] = (

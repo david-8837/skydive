@@ -25,8 +25,20 @@ using System;
 using System.Runtime.InteropServices;
 public class SkydiveFg {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    public static void EnableDpiAwareness() {
+        try {
+            if (!SetProcessDpiAwarenessContext((IntPtr)(-4))) {
+                SetProcessDPIAware();
+            }
+        } catch {
+            try { SetProcessDPIAware(); } catch {}
+        }
+    }
 }
 "@
+[SkydiveFg]::EnableDpiAwareness()
 
 function Find-BestElement([System.Windows.Automation.AutomationElement]$Root, [string]$Q, [int]$ScreenW, [int]$ScreenH) {
     $all = $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)

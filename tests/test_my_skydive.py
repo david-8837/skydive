@@ -631,3 +631,33 @@ def test_media_sysinfo_history_timers_updater_and_safety(tmp_path):
     assert is_newer_version("v0.1.0", "0.1.0") is False
     assert is_newer_version("0.0.9", "0.1.0") is False
     assert "Skydive" in default_launch_command() or "python" in default_launch_command().lower()
+
+
+def test_zoom_refine_crop_parse_and_screen_change():
+    from PIL import Image
+    from freefall.my_skydive.zoom_refine import (
+        compute_crop_box,
+        compute_screen_change,
+        parse_refine_response,
+    )
+
+    # Crop box clamps cleanly near edges and on secondary monitors
+    assert compute_crop_box(10, 10, 1920, 1080, crop_size=320) == (0, 0, 320, 320)
+    assert compute_crop_box(1915, 1075, 1920, 1080, crop_size=320) == (1600, 760, 320, 320)
+    assert compute_crop_box(2000, 500, 1920, 1080, crop_size=320, origin_x=1920, origin_y=0) == (1920, 340, 320, 320)
+
+    # Safe JSON parsing & bounds clamping
+    assert parse_refine_response('{"found": true, "x": 152, "y": 168}', 320, 320) == (152, 168)
+    assert parse_refine_response('```json\n{"found": true, "x": 999, "y": -5}\n```', 320, 320) == (319, 0)
+    assert parse_refine_response('{"found": false}', 320, 320) is None
+    assert parse_refine_response("not json", 320, 320) is None
+
+    # Fast post-action visual diff check
+    img_a = Image.new("L", (160, 90), 20)
+    img_b = Image.new("L", (160, 90), 20)
+    changed_same, delta_same = compute_screen_change(img_a, img_b)
+    assert changed_same is False and delta_same == 0.0
+
+    img_c = Image.new("L", (160, 90), 90)
+    changed_diff, delta_diff = compute_screen_change(img_a, img_c)
+    assert changed_diff is True and delta_diff > 10.0
