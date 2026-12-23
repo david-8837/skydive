@@ -919,20 +919,102 @@ class MySkydiveApp:
         vr.pack(fill="x")
         tk.Label(vr, text="Friday voice", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
         tk.Label(vr, text="Applies next time you start Friday.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
-        vmenu = tk.OptionMenu(vr, self.voice_var, *(VOICE_LABELS[v] for v in VALID_VOICES))
-        vmenu.configure(
-            bg=INPUT_BG, fg=FG, activebackground="#2A3A4A", activeforeground=FG,
-            relief="flat", highlightthickness=1, highlightbackground=DIVIDER,
-            font=("Segoe UI", 9), width=16, cursor="hand2",
-        )
-        vmenu["menu"].configure(bg=CARD_BG, fg=FG, activebackground=BLUE, activeforeground="#FFFFFF")
-        vmenu.pack(side="right")
+        self._build_voice_picker(vr).pack(side="right")
 
         sr = tk.Frame(sbox, bg=CARD_BG, pady=5)
         sr.pack(fill="x")
         tk.Label(sr, text="Gentle listening chime", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
         tk.Label(sr, text="Soft tone when Friday starts listening.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
         self._pill_switch(sr, self.sound_cues_var).pack(side="right")
+
+    def _build_voice_picker(self, parent: tk.Misc) -> tk.Canvas:
+        """Sleek rounded dark dropdown button matching Friday's Settings theme."""
+        w, h = 188, 34
+        cv = tk.Canvas(parent, width=w, height=h, bg=CARD_BG, highlightthickness=0, cursor="hand2")
+        bg_idle = ImageTk.PhotoImage(_round_rect_img(w, h, 9, INPUT_BG, DIVIDER, 1, CARD_BG), master=self.root)
+        bg_hover = ImageTk.PhotoImage(_round_rect_img(w, h, 9, "#32343A", "#565A64", 1, CARD_BG), master=self.root)
+        cv._bg_idle = bg_idle  # type: ignore[attr-defined]
+        cv._bg_hover = bg_hover  # type: ignore[attr-defined]
+        bg_item = cv.create_image(0, 0, anchor="nw", image=bg_idle)
+        txt_item = cv.create_text(14, h // 2, text=self.voice_var.get(), fill=FG, font=("Segoe UI", 9), anchor="w")
+        # Crisp vector chevron on the right
+        cv.create_line(w - 22, h // 2 - 2, w - 17, h // 2 + 3, w - 12, h // 2 - 2, fill=FG_MUTED, width=1.6, capstyle="round", joinstyle="round")
+
+        def _sync_label(*_a) -> None:
+            if cv.winfo_exists():
+                cv.itemconfigure(txt_item, text=self.voice_var.get())
+
+        self.voice_var.trace_add("write", _sync_label)
+        popup_ref: list[tk.Toplevel | None] = [None]
+
+        def _close_popup(_e=None) -> None:
+            pop = popup_ref[0]
+            if pop is not None:
+                popup_ref[0] = None
+                try:
+                    pop.destroy()
+                except Exception:
+                    pass
+
+        def _select(label: str) -> None:
+            self.voice_var.set(label)
+            _close_popup()
+
+        def _open_popup(_e=None) -> None:
+            if popup_ref[0] is not None:
+                _close_popup()
+                return
+            pop = tk.Toplevel(self.root)
+            popup_ref[0] = pop
+            pop.overrideredirect(True)
+            pop.attributes("-topmost", True)
+            pop.configure(bg=DIVIDER)
+            inner = tk.Frame(pop, bg="#25272C", padx=5, pady=5)
+            inner.pack(padx=1, pady=1)
+
+            cur = self.voice_var.get()
+            for vname in VALID_VOICES:
+                lbl = VOICE_LABELS[vname]
+                gender = "Female" if "Female" in lbl else "Male"
+                is_sel = (lbl == cur)
+                row_bg = "#304863" if is_sel else "#25272C"
+                row = tk.Frame(inner, bg=row_bg, padx=10, pady=6, cursor="hand2")
+                row.pack(fill="x", pady=1)
+                chk = tk.Label(row, text="✓" if is_sel else "", fg="#60A5FA", bg=row_bg, width=2, anchor="w", font=("Segoe UI", 9, "bold"))
+                chk.pack(side="left")
+                nm = tk.Label(row, text=vname, fg=FG, bg=row_bg, anchor="w", font=("Segoe UI", 9, "bold" if is_sel else "normal"), width=9)
+                nm.pack(side="left")
+                tag_fg = "#F9A8D4" if gender == "Female" else "#93C5FD"
+                tag = tk.Label(row, text=gender, fg=tag_fg, bg=row_bg, anchor="e", font=("Segoe UI", 8))
+                tag.pack(side="right", padx=(10, 0))
+
+                def _on_enter(_ev, r=row, ws=(row, chk, nm, tag), sel=is_sel):
+                    if not sel:
+                        for widget in ws:
+                            widget.configure(bg="#32353C")
+
+                def _on_leave(_ev, r=row, ws=(row, chk, nm, tag), sel=is_sel):
+                    if not sel:
+                        for widget in ws:
+                            widget.configure(bg="#25272C")
+
+                for widget in (row, chk, nm, tag):
+                    widget.bind("<Enter>", _on_enter)
+                    widget.bind("<Leave>", _on_leave)
+                    widget.bind("<Button-1>", lambda _ev, l=lbl: _select(l))
+
+            pop.update_idletasks()
+            px = cv.winfo_rootx() + w - pop.winfo_reqwidth()
+            py = cv.winfo_rooty() + h + 5
+            pop.geometry(f"+{px}+{py}")
+            pop.focus_force()
+            pop.bind("<FocusOut>", lambda _ev: self.root.after(120, _close_popup))
+            pop.bind("<Escape>", _close_popup)
+
+        cv.bind("<Enter>", lambda _e: cv.itemconfigure(bg_item, image=bg_hover))
+        cv.bind("<Leave>", lambda _e: cv.itemconfigure(bg_item, image=bg_idle))
+        cv.bind("<Button-1>", _open_popup)
+        return cv
 
     def _render_island(self) -> None:
         self._section_title("Dynamic Island", "Customize the floating top-center capsule and Teach mode marks.")
