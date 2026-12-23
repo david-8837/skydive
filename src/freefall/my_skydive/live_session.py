@@ -77,6 +77,7 @@ from .window_tools import (
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
 FRAME_INTERVAL_S = 1.0
+MARKS_REFRESH_INTERVAL_S = 2.0
 
 
 def _normalize_reply_key(text: str) -> str:
@@ -1387,6 +1388,7 @@ class RealTimeLiveSession:
 
                         async def send_screen_loop():
                             last_sent = 0.0
+                            last_marks_refresh = 0.0
                             while not self._stop_event.is_set():
                                 await asyncio.sleep(0.2)
                                 if self._paused.is_set():
@@ -1398,6 +1400,15 @@ class RealTimeLiveSession:
                                 self._force_frame.clear()
                                 last_sent = now
                                 try:
+                                    if (now - last_marks_refresh) >= MARKS_REFRESH_INTERVAL_S:
+                                        last_marks_refresh = now
+                                        try:
+                                            fresh_items = await asyncio.to_thread(
+                                                list_interactive_elements, self.screen_w, self.screen_h, 36
+                                            )
+                                            self._hidden_marks.replace(fresh_items)
+                                        except Exception as exc:
+                                            log_error("live_marks_refresh", exc)
                                     # Respect private_app window-only capture & active monitor
                                     frame, _ms = await asyncio.to_thread(
                                         capture_screen_jpeg,
