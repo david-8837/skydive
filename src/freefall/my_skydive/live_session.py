@@ -679,7 +679,7 @@ class RealTimeLiveSession:
             return {"ok": True, "result": "Checklist updated."}
 
         if name == "show_numbers":
-            raw_items = list_interactive_elements(screen_w=self.screen_w, screen_h=self.screen_h, max_items=36)
+            raw_items = list_interactive_elements(screen_w=self.screen_w, screen_h=self.screen_h, max_items=130)
             targets = self._labels.set_targets(raw_items)
             if self.on_show_numbers:
                 self.on_show_numbers(targets)
@@ -1186,7 +1186,7 @@ class RealTimeLiveSession:
         # first frame. The labels are painted only onto the JPEG sent to Gemini.
         try:
             raw_items = await asyncio.to_thread(
-                list_interactive_elements, self.screen_w, self.screen_h, 36
+                list_interactive_elements, self.screen_w, self.screen_h, 130
             )
             self._hidden_marks.replace(raw_items)
         except Exception as exc:
@@ -1405,7 +1405,7 @@ class RealTimeLiveSession:
                                         last_marks_refresh = now
                                         try:
                                             fresh_items = await asyncio.to_thread(
-                                                list_interactive_elements, self.screen_w, self.screen_h, 36
+                                                list_interactive_elements, self.screen_w, self.screen_h, 130
                                             )
                                             self._hidden_marks.replace(fresh_items)
                                         except Exception as exc:
@@ -1553,7 +1553,7 @@ class RealTimeLiveSession:
                                             if changed:
                                                 # Refresh hidden Set-of-Mark map after every real screen change
                                                 fresh_items = await asyncio.to_thread(
-                                                    list_interactive_elements, self.screen_w, self.screen_h, 36
+                                                    list_interactive_elements, self.screen_w, self.screen_h, 130
                                                 )
                                                 self._hidden_marks.replace(fresh_items)
                                         if fname not in ("remember_fact", "forget_fact", "read_clipboard", "task_progress"):

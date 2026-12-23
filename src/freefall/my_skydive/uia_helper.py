@@ -164,7 +164,7 @@ while ($true) {
         $sh = [int]$req.screen_h
         $fg = [SkydiveFg]::GetForegroundWindow()
         if ($req.op -eq "list") {
-            $maxN = if ($req.max_items) { [int]$req.max_items } else { 42 }
+            $maxN = if ($req.max_items) { [int]$req.max_items } else { 130 }
             $list = @()
             $seenGlobal = @{}
             function Add-Unique($arr) {
@@ -316,7 +316,7 @@ class PersistentUIAWorker:
                 self._stop_locked()
                 return None
 
-    def list_elements(self, screen_w: int = 1920, screen_h: int = 1080, max_items: int = 36) -> list[dict]:
+    def list_elements(self, screen_w: int = 1920, screen_h: int = 1080, max_items: int = 130) -> list[dict]:
         """List visible interactive controls in the foreground window for numbered labels."""
         if sys.platform != "win32":
             return []
@@ -420,7 +420,7 @@ def find_element_center(
 def list_interactive_elements(
     screen_w: int = 1920,
     screen_h: int = 1080,
-    max_items: int = 36,
+    max_items: int = 130,
 ) -> list[dict]:
     """List visible clickable elements in the foreground window for the numbered overlay."""
     return _SHARED_WORKER.list_elements(screen_w=screen_w, screen_h=screen_h, max_items=max_items)
