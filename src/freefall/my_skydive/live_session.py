@@ -63,11 +63,8 @@ from .uia_helper import find_element_center, list_interactive_elements, stop_uia
 from .voice import resolve_input_device
 from .zoom_refine import capture_diff_thumb, compute_screen_change, refine_click_with_zoom
 from .window_tools import (
-    _find_target_hwnd,
     arrange_side_by_side,
     browser_tab_combo,
-    build_search_url,
-    get_window_title,
     perform_browser_tab_action,
     perform_window_action,
     save_screenshot_png,
@@ -76,6 +73,27 @@ from .window_tools import (
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
 FRAME_INTERVAL_S = 1.0
+
+
+def _append_stream_text(existing: str, chunk: str) -> str:
+    """Merge incremental or cumulative provider text without repeating overlap."""
+    if not chunk or not chunk.strip():
+        return existing
+    old = existing or ""
+    old_key = old.casefold()
+    chunk_key = chunk.casefold()
+    if not old_key:
+        return chunk
+    if chunk_key.startswith(old_key):
+        return chunk
+    if old_key.endswith(chunk_key):
+        return old
+    max_overlap = min(len(old_key), len(chunk_key))
+    for size in range(max_overlap, 2, -1):
+        if old_key[-size:] == chunk_key[:size]:
+            return old + chunk[size:]
+    return old + chunk
+
 
 # Known friendly Windows app aliases for safe open_app()
 _APP_ALIASES: dict[str, str] = {
@@ -124,7 +142,7 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
     draw_tools = [
         ToolSpec(
             name="draw_mark",
-            description="Draw an animated visual guide mark (arrow, circle, box, note) on the screen overlay using 0-1000 coordinates.",
+            description="Draw an animated visual guide mark (arrow, circle, box, note) on the screen overlay using 0-1000 coordinates. For a labeled mark, put x,y at the center of the visible control; the app will align it to the matching Windows control when possible. Box x,y is its center, not its top-left corner.",
             parameters={
                 "type": "object",
                 "properties": {
@@ -227,26 +245,17 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
 
     return draw_tools + [
         ToolSpec(
-            name="open_app",
-            description="Open any Windows app, Desktop shortcut, or website directly by name (e.g. 'youtube', 'gmail', 'github', 'notepad', 'calculator', 'chrome', 'brave', 'settings', 'explorer', 'canva', 'figma'). For YouTube, pass name='youtube' (not 'chrome').",
-            parameters={
-                "type": "object",
-                "properties": {"name": {"type": "string"}},
-                "required": ["name"],
-            },
-        ),
-        ToolSpec(
             name="click_at",
-            description="Move the AI's green cursor and click directly ON the exact center of the target icon, button, or input field using the 0-1000 normalized screen grid (never above or on the top edge). Pass `target` (short exact label like 'Search', 'Address and search bar', 'Back', 'Sign in') so fast Windows UI Automation can lock onto the exact pixel center.",
+            description="Click a confirmed target. ALWAYS provide target as a short visible name or clear description (for example 'Search', 'Address and search bar', 'Back', 'the blue folder icon named Reports'). The app first resolves target to the exact center with Windows UI Automation, then uses a zoomed image to verify the location if needed. Never click from coordinates alone. x and y are the approximate 0-1000 normalized screen-grid location used only to help locate the named target. If unsure of the target, call show_numbers() or ask the user.",
             parameters={
                 "type": "object",
                 "properties": {
                     "x": {"type": "number"},
                     "y": {"type": "number"},
                     "button": {"type": "string", "enum": ["left", "right", "double"]},
-                    "target": {"type": "string", "description": "Short exact button/field name if visible"},
+                    "target": {"type": "string", "description": "Required: visible name or clear description of the exact thing to click"},
                 },
-                "required": ["x", "y"],
+                "required": ["x", "y", "target"],
             },
         ),
         ToolSpec(
@@ -294,19 +303,6 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                     "target": {"type": "string", "description": "'active' or app name (e.g. 'chrome', 'notepad')"},
                 },
                 "required": ["action"],
-            },
-        ),
-        ToolSpec(
-            name="web_search",
-            description="Open YouTube or Google search results directly in 1 step (faster and more reliable than clicking search bars).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "site": {"type": "string", "enum": ["youtube", "google"]},
-                    "query": {"type": "string", "description": "What to search for"},
-                    "channel": {"type": "boolean", "description": "True when searching for a specific YouTube channel"},
-                },
-                "required": ["site", "query"],
             },
         ),
         ToolSpec(
@@ -369,7 +365,7 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
         ),
         ToolSpec(
             name="run_routine",
-            description="Run one of the user's saved quick routines by name (e.g. 'Study mode', 'Music mode').",
+            description="Look up a saved quick routine and return its app list and window layout. This does not launch apps; open each app through visible Start search and perform the routine step by step.",
             parameters={
                 "type": "object",
                 "properties": {"name": {"type": "string"}},
@@ -383,6 +379,26 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                 "type": "object",
                 "properties": {"seconds": {"type": "number", "description": "Seconds to wait (default 1.0, max 3.0)"}},
                 "required": [],
+            },
+        ),
+        ToolSpec(
+            name="task_progress",
+            description=(
+                "Update the user's visible checklist for a multi-step request. Call once before the first action, "
+                "then after each step. Keep task wording short and user-friendly. Use zero-based indexes. "
+                "Set state='running' with the current active index while working; add successful indexes to completed. "
+                "Set state='done' only after all requested tasks succeeded, or state='failed' with the failed step still incomplete."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "tasks": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8},
+                    "completed": {"type": "array", "items": {"type": "integer"}},
+                    "active": {"type": "integer", "description": "Current zero-based task index, or -1 when no task is active."},
+                    "state": {"type": "string", "enum": ["running", "done", "failed"]},
+                    "message": {"type": "string", "description": "Short failure detail when state='failed'."},
+                },
+                "required": ["tasks", "completed", "active", "state"],
             },
         ),
         ToolSpec(
@@ -490,8 +506,10 @@ class RealTimeLiveSession:
         on_error: Callable[[str], None],
         on_turn_text: Callable[[str], None] | None = None,
         on_cursor: Callable[[int, int, str], None] | None = None,
+        on_cursor_return: Callable[[], None] | None = None,
         on_draw: Callable[[list[DrawOp]], None] | None = None,
         on_clear_marks: Callable[[], None] | None = None,
+        on_task_progress: Callable[[dict], None] | None = None,
         on_show_numbers: Callable[[list], None] | None = None,
         on_hide_numbers: Callable[[], None] | None = None,
         on_memory_changed: Callable[[], None] | None = None,
@@ -506,8 +524,10 @@ class RealTimeLiveSession:
         self.on_error = on_error
         self.on_turn_text = on_turn_text
         self.on_cursor = on_cursor
+        self.on_cursor_return = on_cursor_return
         self.on_draw = on_draw
         self.on_clear_marks = on_clear_marks
+        self.on_task_progress = on_task_progress
         self.on_show_numbers = on_show_numbers
         self.on_hide_numbers = on_hide_numbers
         self.on_memory_changed = on_memory_changed
@@ -601,6 +621,30 @@ class RealTimeLiveSession:
                 self.on_clear_marks()
             return {"ok": True, "result": "Cleared all marks."}
 
+        if name == "task_progress":
+            raw_tasks = args.get("tasks")
+            if not isinstance(raw_tasks, list) or not raw_tasks:
+                return {"ok": False, "error": "Checklist needs at least one task."}
+            tasks = [str(task).strip()[:90] for task in raw_tasks[:8]]
+            try:
+                completed = sorted({int(i) for i in args.get("completed", []) if 0 <= int(i) < len(tasks)})
+                active = int(args.get("active", -1))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "Invalid checklist progress."}
+            state = str(args.get("state", "running")).lower()
+            if state not in {"running", "done", "failed"} or active < -1 or active >= len(tasks):
+                return {"ok": False, "error": "Invalid checklist state or active task."}
+            payload = {
+                "tasks": tasks,
+                "completed": completed,
+                "active": active,
+                "state": state,
+                "message": str(args.get("message", "")).strip()[:120],
+            }
+            if self.on_task_progress:
+                self.on_task_progress(payload)
+            return {"ok": True, "result": "Checklist updated."}
+
         if name == "show_numbers":
             raw_items = list_interactive_elements(screen_w=self.screen_w, screen_h=self.screen_h, max_items=36)
             targets = self._labels.set_targets(raw_items)
@@ -692,10 +736,19 @@ class RealTimeLiveSession:
             w = float(args.get("w", 40))
             h = float(args.get("h", 40))
             label = str(args.get("label", ""))
+            # Align labeled help marks to the real visible control instead of
+            # trusting a rough model coordinate that may drift on dense screens.
+            if label:
+                try:
+                    target = find_element_center(label, screen_w=self.screen_w, screen_h=self.screen_h)
+                    if target is not None:
+                        x, y, _matched_name = target
+                except Exception as exc:
+                    log_error("draw_mark_target", exc)
             if kind == "arrow":
                 op = DrawOp(kind="arrow", args=(x + 70, max(10, y - 70), x, y), text=label)
             elif kind == "box":
-                op = DrawOp(kind="box", args=(x, y, w, h), text=label)
+                op = DrawOp(kind="box", args=(x - w / 2, y - h / 2, w, h), text=label)
             elif kind == "note":
                 op = DrawOp(kind="note", args=(x, y), text=label or "Look here")
             else:
@@ -794,28 +847,17 @@ class RealTimeLiveSession:
             return {"ok": True, "result": f"Waited {secs:.1f}s for UI to update."}
 
         if name == "run_routine":
-            import os
-
             r_name = str(args.get("name", "")).strip()
             routine = find_routine(r_name)
             if routine is None:
                 return {"ok": False, "error": f"No saved routine named '{r_name}'."}
-            opened = []
-            for app_name in routine.apps:
-                low = app_name.lower()
-                target = _find_desktop_shortcut(app_name) or _APP_ALIASES.get(low, app_name)
-                try:
-                    os.startfile(target)
-                    opened.append(app_name)
-                except Exception as exc:
-                    log_error("routine", f"failed to open {app_name}: {exc}")
-            if not opened:
-                return {"ok": False, "error": f"Could not open any apps for '{routine.name}'."}
-            if routine.side_by_side and len(opened) >= 2:
-                time.sleep(1.2)
-                arrange_side_by_side(opened[0], opened[1])
-            self._force_frame.set()
-            return {"ok": True, "result": f"Started {routine.name} ({', '.join(opened)})."}
+            return {
+                "ok": True,
+                "routine": routine.name,
+                "apps": list(routine.apps),
+                "side_by_side": bool(routine.side_by_side),
+                "result": f"Routine plan for {routine.name}: open {', '.join(routine.apps)} through Start search, then arrange windows side by side if requested.",
+            }
 
         if name == "click_mark":
             try:
@@ -841,6 +883,7 @@ class RealTimeLiveSession:
                 action_delay_s=self.settings.action_delay_s(),
                 is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
                 on_cursor=self.on_cursor,
+                on_cursor_return=self.on_cursor_return,
                 confirm_fn=self.confirm_fn,
                 confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
             )
@@ -870,63 +913,11 @@ class RealTimeLiveSession:
                 action_delay_s=self.settings.action_delay_s(),
                 is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
                 on_cursor=self.on_cursor,
+                on_cursor_return=self.on_cursor_return,
                 confirm_fn=self.confirm_fn,
                 confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
             )
             return {"ok": count > 0, "result": f"Clicked #{num} ({target.name})." if count > 0 else msg}
-
-        if name == "web_search":
-            import ctypes
-            import os
-            import sys
-
-            site = str(args.get("site", "google")).strip().lower()
-            query = str(args.get("query", "")).strip()
-            channel = bool(args.get("channel", False))
-            if not query:
-                return {"ok": False, "error": "Empty search query."}
-
-            # If YouTube is ALREADY open (e.g. user's signed-in Brave PWA YouTube app),
-            # search RIGHT INSIDE that window like a real human instead of opening another browser!
-            if site in ("youtube", "yt") and sys.platform == "win32":
-                yt_hwnd = 0
-                fg = int(ctypes.windll.user32.GetForegroundWindow() or 0)
-                if fg and "youtube" in get_window_title(fg).lower():
-                    yt_hwnd = fg
-                else:
-                    yt_hwnd = _find_target_hwnd("youtube")
-                if yt_hwnd:
-                    try:
-                        ctypes.windll.user32.ShowWindow(yt_hwnd, 9)  # SW_RESTORE if minimized
-                        ctypes.windll.user32.SetForegroundWindow(yt_hwnd)
-                        time.sleep(0.2)
-                        from .executor import _win32_press_combo, _win32_type_text
-                        # '/' is YouTube's built-in shortcut to focus its Search box in any browser/PWA
-                        _win32_type_text("/", is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set())
-                        time.sleep(0.18)
-                        _win32_press_combo("ctrl+a")
-                        time.sleep(0.05)
-                        _win32_press_combo("backspace")
-                        time.sleep(0.05)
-                        _win32_type_text(query, is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set())
-                        time.sleep(0.12)
-                        _win32_press_combo("enter")
-                        time.sleep(1.1)
-                        self._force_frame.set()
-                        return {"ok": True, "result": f"Searched for '{query}' inside the open YouTube app."}
-                    except Exception as exc:
-                        log_error("in_app_youtube_search", exc)
-
-            url = build_search_url(site, query, channel=channel)
-            if not url:
-                return {"ok": False, "error": "Invalid search query or site."}
-            try:
-                os.startfile(url)
-                time.sleep(1.0)
-                self._force_frame.set()
-                return {"ok": True, "result": f"Searched {site} for '{query}'."}
-            except Exception as exc:
-                return {"ok": False, "error": f"Could not open search: {exc}"}
 
         if name == "manage_window":
             action = str(args.get("action", "")).strip().lower()
@@ -941,23 +932,6 @@ class RealTimeLiveSession:
                 self._force_frame.set()
             return {"ok": ok, "result": msg}
 
-        if name == "open_app":
-            raw_name = str(args.get("name", "")).strip()
-            if not raw_name:
-                return {"ok": False, "error": "Empty app name."}
-            low = raw_name.lower()
-            # 1st: check real Desktop shortcuts (.lnk/.url) so "open YouTube" launches instantly & 100% reliably
-            shortcut = _find_desktop_shortcut(raw_name)
-            target = shortcut or _APP_ALIASES.get(low, raw_name)
-            try:
-                import os
-                os.startfile(target)  # safe Win32 shell open
-                time.sleep(1.1)  # let the app/page finish rendering
-                self._force_frame.set()  # push a fresh sharp frame immediately
-                return {"ok": True, "result": f"Opened {raw_name}."}
-            except Exception as exc:
-                return {"ok": False, "error": f"Could not open '{raw_name}': {exc}"}
-
         ops: list[ActionOp] = []
         used_uia_full_screen = False
         click_method = "vision"
@@ -966,6 +940,13 @@ class RealTimeLiveSession:
             x = float(args.get("x", 500))
             y = float(args.get("y", 500))
             target_desc = str(args.get("target", "")).strip()
+            if not target_desc:
+                return {
+                    "ok": False,
+                    "needs_user_help": True,
+                    "click_method": "missing_target",
+                    "result": "I need the visible name or a clear description of what to click so I can verify its exact position.",
+                }
             # 0) Ambiguity check against fresh hidden marks (ask in plain words if >1 matches!)
             if target_desc:
                 matches = find_matching_marks(target_desc, self._hidden_marks.all())
@@ -1056,6 +1037,7 @@ class RealTimeLiveSession:
             action_delay_s=self.settings.action_delay_s(),
             is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
             on_cursor=self.on_cursor,
+            on_cursor_return=self.on_cursor_return,
             confirm_fn=self.confirm_fn,
             confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
         )
@@ -1072,6 +1054,16 @@ class RealTimeLiveSession:
         self._loop = asyncio.get_running_loop()
         self._pending_text = asyncio.Queue()
         audio_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=40)
+
+        # Give the model a private numbered map of the current screen from its
+        # first frame. The labels are painted only onto the JPEG sent to Gemini.
+        try:
+            raw_items = await asyncio.to_thread(
+                list_interactive_elements, self.screen_w, self.screen_h, 36
+            )
+            self._hidden_marks.replace(raw_items)
+        except Exception as exc:
+            log_error("initial_hidden_marks", exc)
 
         ws_url = build_ws_url(DEFAULT_BASE_URL)
         headers = {"x-goog-api-key": self._api_key}
@@ -1093,8 +1085,9 @@ class RealTimeLiveSession:
             else (
                 "You are in DO IT FOR ME mode and you HAVE REAL HANDS via your tools! "
                 "When the user asks you to open an app, click, type, press keys, or scroll, "
-                "call the matching tool (open_app, click_at, type_text, press_key, scroll_screen). "
-                "IMPORTANT ACCURACY RULE: Never guess coordinates of an app you just opened. "
+                "call the matching screen-action tool (click_at, type_text, press_key, scroll_screen). "
+                "VISIBLE CURSOR RULE: For on-screen buttons, tabs, menus, links, text fields, and desktop icons, use click_mark whenever the target has a hidden number badge in your screenshot. Those badges are private to you and are never shown on the user's actual screen. click_mark still moves the green AI cursor visibly to the target before clicking. Use click_at only when no matching hidden badge is present. Do not replace visible pointer movement with a hidden action. After clicking a field, use type_text for its contents; use keyboard shortcuts when the user asks for them or they are clearly the right tool. "
+                "IMPORTANT ACCURACY RULE: Every click_at call MUST include target with the exact visible label or a clear description of the control/icon. Never call click_at with coordinates alone and never guess coordinates of an app you just opened. "
                 "Wait until you see the updated screen image, then aim click_at(x, y) at the EXACT center "
                 "of the target icon, profile card, or text box using a 0-1000 normalized grid "
                 "(x=0 is left edge, x=500 is middle horizontally, x=1000 is right edge; "
@@ -1112,26 +1105,27 @@ class RealTimeLiveSession:
             system_instruction=(
                 "You are My Skydive, a warm, fast, helpful real-time Windows voice desktop agent. "
                 "Always reply in English unless the user asks for another language. "
-                "REPLY STYLE: Speak naturally and briefly (1 short sentence). "
-                "Say it ONCE clearly and stop — NEVER repeat the same phrase or word twice or three times in a row. "
+                "REPLY STYLE: Stay silent while tools are working. Never narrate the plan, checklist, clicks, or intermediate progress out loud. After the final requested action, give at most ONE very short sentence of 3-8 words (for example 'Done.', 'Video started.', or 'Opened YouTube and started the video.'). Do not recap the steps or add explanations unless the user asks. "
+                "Give one concise spoken reply per user request. If tools are needed, do them first and give one final reply only; do not add a separate acknowledgement or repeat the result. Never repeat a phrase or word. "
                 "Say things like 'Opened YouTube for you.', 'Done.', 'Scrolled down.', 'Got it, I'll remember that.' "
                 "NEVER narrate mechanics or say 'I clicked', 'I double-clicked', 'I used the tool', 'the shortcut will open shortly', or mention coordinates. "
                 "Call the matching tool immediately without narration. "
                 "MULTI-STEP EXECUTION RULES (VERY IMPORTANT — applies to ALL requests): "
                 "1) If the user asks for 2 or more tasks in one sentence (for example: 'open X, search Y, and click/play Z', or 'open Notepad and type hello', or 'find A and open it'), "
-                "treat it as a checklist and execute EVERY step in order until ALL requested tasks are finished! "
+                "treat it as a checklist and execute EVERY step in order until ALL requested tasks are finished! First call task_progress with a short checklist before taking any action. "
+                "After each successful task, call task_progress again marking it completed and setting the next task active. Call state='done' only after every requested task succeeds; if a task cannot be completed after safe retries, call state='failed' and explain which task needs help. "
                 "2) NEVER stop after just step 1 or say 'Done.' early while later steps remain — after each tool result and updated screen frame, immediately run the next remaining step! "
                 "3) If an app or page is still loading after opening or searching, call wait_for_ui(1.0) and then continue with the next step. "
                 "4) Only avoid repeating the EXACT same click/scroll twice in a row while nothing changed; chaining DIFFERENT next steps is required. "
                 "5) Only speak your short final reply (e.g. 'Opened and playing it for you.' or 'Done.') after the FINAL requested step succeeds (or if a step fails/needs user confirmation). "
-                "When the user asks to open any app or website (like YouTube, Chrome, Notepad, Canva, Figma, Steam), "
-                "ALWAYS prefer calling open_app(name) directly instead of hunting for a desktop icon. "
-                "IMPORTANT HUMAN-LIKE RULE: When an app or website (like your YouTube app) is ALREADY open on screen, "
-                "search and play RIGHT INSIDE that open window like a real human (click its search bar, type the query, press Enter, wait briefly, then click the result) — "
-                "do NOT open a second browser window! "
+                "WORKFLOW KNOWLEDGE RULE: Work out the normal steps needed to achieve the user's goal without asking them to teach you common app workflows. Use the current screen to identify exact controls and results. For example, 'open YouTube, search for a song, and play it' means open YouTube through Start search if needed, click its visible search box, type the song, submit, wait for results, click the matching result, and verify playback. 'Open an app and type something' means open it, focus the correct text area, type the requested text, and verify it appeared. Infer routine navigation and loading steps, but do not invent user choices when results are ambiguous. "
+                "SCREEN CHECK RULE: Perform at most ONE screen-changing tool action per tool response. Do not batch clicks, typing, or key presses. Wait for its tool result and updated screenshot before choosing the next action. This makes each step use fresh screen information and prevents later tasks from being skipped or aimed at an old screen. "
+                "APP OPENING RULE: If the requested app is already open, use that window instead of launching another copy. Whenever launching an app, ALWAYS press the Windows key to open Start, type the app name, wait for the search results, then click the matching visible result (prefer click_mark using its private numbered badge, otherwise click_at). Never open apps by clicking desktop shortcuts or using a direct launch tool. For websites, use the visible browser or launch a browser through Start search, then click its address bar and type the site. "
+                "VISIBLE SEARCH RULE: Never use a direct search command, construct a search URL, or use a browser shortcut to submit a search. When asked to search in an open app or website, click its visible search box with click_mark when available (otherwise click_at), type the query with type_text, then press Enter with press_key and wait for results. Use the same visible steps for YouTube, Google, and other sites. If no browser is open, launch one through Start search first. "
+                "IMPORTANT HUMAN-LIKE RULE: When an app or website (like your YouTube app) is ALREADY open on screen, search and play RIGHT INSIDE that open window using its visible controls — do NOT open a second browser window! "
                 "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
                 "When the user asks to put two apps side by side, call arrange_side_by_side(left_app, right_app). "
-                "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
+                "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine to retrieve its plan. Then open every listed app through Start search using the APP OPENING RULE, finish the requested workflow in each app, and arrange windows side by side when the routine asks for it. "
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
                 "When the user asks you to draw a common picture (" + ", ".join(AVAILABLE_SKETCHES) + "), "
@@ -1140,8 +1134,7 @@ class RealTimeLiveSession:
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
                 "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() or ASK the user instead of guessing blindly. "
-                "HIDDEN SET-OF-MARK RULE: Screenshots sent to you may contain tiny numbered green badges added ONLY on your copy (the user cannot see them). "
-                "You may call click_mark(mark_id) to click an exact badge, but NEVER mention, read aloud, or refer to those numbers to the user in voice, chat, or on screen. "
+                "HIDDEN SET-OF-MARK RULE: Screenshots sent to you contain tiny numbered green badges added ONLY on your copy (the user cannot see them). Use click_mark(mark_id) for the matching control whenever possible. Never call show_numbers unless the user specifically asks to see numbers on their screen. NEVER mention, read aloud, or refer to hidden mark numbers to the user in voice, chat, or on screen. "
                 "NATURAL SPEECH & AMBIGUITY: If the user says 'click that button' or 'open that', use our conversation and the provided mouse position context. "
                 "If more than one item matches, ask the user in plain words (e.g. 'the top-left Save or bottom-right Save?'). "
                 "RETRY RULE: After every action check screen_changed. Retry at most twice ONLY when can_retry=true; NEVER retry send, delete, or payment actions. If stop_and_tell_user=true, stop and tell the user in plain words. "
@@ -1366,18 +1359,33 @@ class RealTimeLiveSession:
                                     responses = []
                                     did_ui_action = False
                                     verify_tools = (
-                                        "open_app", "web_search", "click_at", "click_number",
+                                        "click_at", "click_mark", "click_number",
                                         "type_text", "press_key", "scroll_screen",
                                         "manage_window", "browser_tab", "arrange_side_by_side",
-                                        "run_routine", "wait_for_ui",
+                                        "wait_for_ui",
                                     )
+                                    screen_action_seen = False
                                     for call in tc.get("functionCalls") or []:
                                         call_id = call.get("id", "")
                                         fname = call.get("name", "")
                                         fargs = call.get("args") or {}
+                                        if screen_action_seen and (fname in verify_tools or fname == "task_progress"):
+                                            responses.append({
+                                                "id": call_id,
+                                                "name": fname,
+                                                "response": {
+                                                    "ok": False,
+                                                    "deferred": True,
+                                                    "result": "This action was not run. Inspect the fresh screenshot and issue the next step now.",
+                                                },
+                                            })
+                                            continue
                                         self.on_status(f"Doing: {fname}")
                                         before_thumb = None
                                         if fname in verify_tools:
+                                            # One screen action per tool batch: each following action must
+                                            # wait until the model has received a fresh frame.
+                                            screen_action_seen = True
                                             before_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
                                         result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
                                         if fname in verify_tools and before_thumb is not None:
@@ -1401,7 +1409,7 @@ class RealTimeLiveSession:
                                                     list_interactive_elements, self.screen_w, self.screen_h, 36
                                                 )
                                                 self._hidden_marks.replace(fresh_items)
-                                        if fname not in ("remember_fact", "forget_fact", "read_clipboard"):
+                                        if fname not in ("remember_fact", "forget_fact", "read_clipboard", "task_progress"):
                                             record_action(fname, str(result.get("result") or result.get("error") or ""), ok=bool(result.get("ok")))
                                         if result.get("ok") and fname in verify_tools:
                                             did_ui_action = True
@@ -1454,23 +1462,21 @@ class RealTimeLiveSession:
                                                 pass
                                     txt = part.get("text")
                                     if txt and not part.get("thought"):
-                                        part_text_buf.append(txt)
+                                        current_text = "".join(part_text_buf)
+                                        merged_text = _append_stream_text(current_text, txt)
+                                        if merged_text != current_text:
+                                            part_text_buf[:] = [merged_text]
 
                                 out_tr = sc.get("outputTranscription") or {}
                                 if out_tr.get("text"):
                                     chunk = out_tr["text"]
-                                    # Guard against duplicate/cumulative echo chunks repeating the same phrase
                                     so_far = "".join(turn_buf)
-                                    norm_c = chunk.strip().lower()
-                                    if norm_c and norm_c in so_far.lower() and len(norm_c) >= 10:
-                                        pass
-                                    elif so_far.endswith(chunk) and len(chunk.strip()) >= 3:
-                                        pass
-                                    else:
+                                    merged_text = _append_stream_text(so_far, chunk)
+                                    if merged_text != so_far:
                                         saw_out_transcript = True
-                                        turn_buf.append(chunk)
+                                        turn_buf[:] = [merged_text]
                                         self.on_status("Speaking")
-                                        self.on_reply("".join(turn_buf).strip())
+                                        self.on_reply(merged_text.strip())
                                 elif not saw_out_transcript and part_text_buf:
                                     self.on_status("Speaking")
                                     self.on_reply("".join(part_text_buf).strip())

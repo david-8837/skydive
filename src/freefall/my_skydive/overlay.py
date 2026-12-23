@@ -12,6 +12,7 @@ import re
 import sys
 import tkinter as tk
 from dataclasses import dataclass
+from ctypes import wintypes
 from typing import Sequence
 
 from PIL import Image, ImageDraw, ImageTk
@@ -108,6 +109,7 @@ class TeachOverlay:
         self._cursor_item = None
         self._cursor_anim_job = None
         self._cursor_hide_job = None
+        self._cursor_origin = self._cursor_pos
         self._cursor_img = self._build_green_cursor()
 
     def _make_click_through(self) -> None:
@@ -220,7 +222,7 @@ class TeachOverlay:
         return ImageTk.PhotoImage(out, master=self.win)
 
     def show_cursor(self, x: float, y: float, label: str = "", auto_hide_ms: int = 2400) -> None:
-        """Smoothly glide My Skydive's independent green AI cursor to (x, y) with a click ripple."""
+        """Glide to an action, return to the user's pointer, then disappear."""
         self.win.deiconify()
         self.win.lift()
 
@@ -230,11 +232,18 @@ class TeachOverlay:
             except Exception:
                 pass
             self._cursor_anim_job = None
-
-        sx, sy = self._cursor_pos
+        native = wintypes.POINT()
+        if sys.platform == "win32" and ctypes.windll.user32.GetCursorPos(ctypes.byref(native)):
+            sx, sy = float(native.x), float(native.y)
+        else:
+            sx, sy = self._cursor_pos
+        self._cursor_origin = (sx, sy)
+        self._cursor_pos = (sx, sy)
         # Offset by exact rounded tip position inside sprite (4, 4)
         if self._cursor_item is None:
             self._cursor_item = self.canvas.create_image(sx - 4, sy - 4, anchor="nw", image=self._cursor_img, tags="agent_cursor")
+        else:
+            self.canvas.coords(self._cursor_item, sx - 4, sy - 4)
 
         def _pulse_ripple(cx: float, cy: float, step: int = 0) -> None:
             self.canvas.delete("agent_ripple")
@@ -273,6 +282,45 @@ class TeachOverlay:
         if auto_hide_ms > 0:
             self._cursor_hide_job = self.win.after(auto_hide_ms, self.hide_cursor)
 
+    def return_cursor(self) -> None:
+        """Return the AI cursor after its action finishes, then hide it."""
+        if self._cursor_item is None:
+            return
+        if self._cursor_anim_job:
+            try:
+                self.win.after_cancel(self._cursor_anim_job)
+            except Exception:
+                pass
+            self._cursor_anim_job = None
+        if self._cursor_hide_job:
+            try:
+                self.win.after_cancel(self._cursor_hide_job)
+            except Exception:
+                pass
+            self._cursor_hide_job = None
+
+        start_x, start_y = self._cursor_pos
+        end_x, end_y = self._cursor_origin
+        steps = 7
+
+        def _glide_back(step: int = 0) -> None:
+            t = min(1.0, step / steps)
+            ease = 1.0 - (1.0 - t) ** 3
+            cx = start_x + (end_x - start_x) * ease
+            cy = start_y + (end_y - start_y) * ease
+            self._cursor_pos = (cx, cy)
+            if self._cursor_item is not None:
+                self.canvas.coords(self._cursor_item, cx - 4, cy - 4)
+                self.canvas.tag_raise(self._cursor_item)
+            if step < steps:
+                self._cursor_anim_job = self.win.after(12, lambda s=step + 1: _glide_back(s))
+            else:
+                self._cursor_anim_job = None
+                self._cursor_pos = (end_x, end_y)
+                self._cursor_hide_job = self.win.after(220, self.hide_cursor)
+
+        _glide_back(0)
+
     def hide_cursor(self) -> None:
         if self._cursor_anim_job:
             try:
@@ -280,6 +328,7 @@ class TeachOverlay:
             except Exception:
                 pass
             self._cursor_anim_job = None
+        self._cursor_hide_job = None
         self.canvas.delete("agent_cursor")
         self.canvas.delete("agent_ripple")
         self._cursor_item = None

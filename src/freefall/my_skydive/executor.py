@@ -71,6 +71,7 @@ class ActionOp:
 
 
 _NUM = r"(-?\d+(?:\.\d+)?)"
+CLICK_PREVIEW_SECONDS = 0.7
 
 
 def norm_to_screen(
@@ -399,6 +400,7 @@ def execute_actions(
     action_delay_s: float,
     is_stopped: Callable[[], bool],
     on_cursor: Callable[[int, int, str], None] | None = None,
+    on_cursor_return: Callable[[], None] | None = None,
     on_say: Callable[[str], None] | None = None,
     confirm_fn: Callable[[str], bool] | None = None,
     confirm_close_shortcuts: bool = True,
@@ -447,8 +449,15 @@ def execute_actions(
             if on_cursor:
                 on_cursor(sx, sy, op.kind)
                 if not dry_run and op.kind in ("click", "double", "right"):
-                    # Brief sync so the green AI cursor tip arrives on the target right as the click fires
-                    time.sleep(0.08)
+                    # Give the user time to see the AI cursor on the target and
+                    # stop a misplaced click before it is sent.
+                    preview_end = time.monotonic() + CLICK_PREVIEW_SECONDS
+                    while time.monotonic() < preview_end:
+                        if is_stopped():
+                            if on_cursor_return:
+                                on_cursor_return()
+                            return executed, "Stopped safely before click.", saw_done
+                        time.sleep(min(0.04, max(0.0, preview_end - time.monotonic())))
             if not dry_run:
                 if op.kind == "move":
                     _win32_move(sx, sy)
@@ -461,6 +470,8 @@ def execute_actions(
                     _win32_click(sx, sy, right=True)
                 elif op.kind == "scroll":
                     _win32_scroll(sx, sy, op.amount)
+                if on_cursor_return and op.kind in ("click", "double", "right", "scroll"):
+                    on_cursor_return()
             executed += 1
         elif op.kind == "type":
             if confirm_fn and re.search(r"(password|secret|rm\s+-rf|del\s+)", op.text, re.I):

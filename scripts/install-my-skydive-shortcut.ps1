@@ -1,4 +1,4 @@
-﻿# Installs a per-user Start Menu shortcut for My Skydive (no admin required).
+# Installs a per-user Start Menu shortcut for My Skydive (no admin required).
 $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Launcher = Join-Path $ProjectRoot "My Skydive.cmd"

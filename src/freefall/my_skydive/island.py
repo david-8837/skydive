@@ -9,14 +9,13 @@ with zero jagged edges and zero black halos.
 from __future__ import annotations
 
 import ctypes
-import math
 import sys
 import tkinter as tk
 from ctypes import wintypes
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 LOGO_PATH = Path(__file__).parent / "assets" / "logo.png"
 
@@ -282,7 +281,6 @@ class DynamicIsland:
         self._paused = False
         self._showing_reply = False
         self._reply_lines: list[str] = ["Listening"]
-        self._pulse_phase = 0.0
         self._drag_origin = (0, 0)
         self._drag_moved = False
         self._anim_job = None
@@ -294,11 +292,17 @@ class DynamicIsland:
 
         # Full smooth-alpha glowing mint-green cloud-cursor logo (ZERO cutoff clipping!)
         self._logo_pil: Image.Image | None = None
+        self._logo_glow: Image.Image | None = None
         if LOGO_PATH.exists():
             try:
                 self._logo_pil = Image.open(LOGO_PATH).convert("RGBA").resize((76, 76), Image.Resampling.LANCZOS)
+                glow = Image.new("RGBA", (84, 84), (0, 0, 0, 0))
+                glow_draw = ImageDraw.Draw(glow)
+                glow_draw.ellipse((14, 14, 70, 70), fill=(52, 211, 153, 34))
+                self._logo_glow = glow.filter(ImageFilter.GaussianBlur(12))
             except Exception:
                 self._logo_pil = None
+                self._logo_glow = None
 
         # Hit-test bindings directly on the layered window
         self.win.bind("<ButtonPress-1>", self._on_press)
@@ -326,6 +330,21 @@ class DynamicIsland:
             font=("Segoe UI", 9, "bold"), cursor="hand2"
         ).pack(side="left")
         self._input_win.withdraw()
+
+        # Small checklist panel shown only while the AI works through a
+        # multi-step request. It stays separate from the cursor overlay.
+        self._checklist_win = tk.Toplevel(master)
+        self._checklist_win.overrideredirect(True)
+        self._checklist_win.attributes("-topmost", True)
+        self._checklist_win.configure(bg="#34D399")
+        self._checklist_frame = tk.Frame(
+            self._checklist_win, bg="#CCFBF1", padx=14, pady=10,
+            highlightthickness=1, highlightbackground="#34D399",
+        )
+        self._checklist_frame.pack(fill="both", expand=True)
+        self._checklist_hide_job = None
+        self._checklist_visible = False
+        self._checklist_win.withdraw()
 
         self._render_frame()
         self.win.withdraw()
@@ -364,18 +383,19 @@ class DynamicIsland:
             ty = py + (ih - th) // 2 - 2
             d.text((tx, ty), self._display_text, fill=PILL_TEXT_RGBA, font=self._font_status)
 
-        # Silky 60fps floating logo on top with FULL smooth alpha glow
-        float_y = 0.0
-        if not (self._paused or self._status == "Paused"):
-            speed = 1.6 if self._showing_reply or self._status in ("Speaking", "Thinking", "Working") else 1.0
-            float_y = math.sin(self._pulse_phase * speed) * 2.2
+        # Keep the logo stationary; the capsule itself still animates its shape.
         if self._logo_pil is not None:
-            lx = self.cx - self._logo_pil.width // 2
-            ly = int(round(42 - self._logo_pil.height // 2 + float_y))
-            frame.alpha_composite(self._logo_pil, (lx, max(0, ly)))
+            logo = self._logo_pil
+            if self._logo_glow is not None:
+                gx = self.cx - self._logo_glow.width // 2
+                gy = 42 - self._logo_glow.height // 2
+                frame.alpha_composite(self._logo_glow, (gx, max(0, gy)))
+            lx = self.cx - logo.width // 2
+            ly = 42 - logo.height // 2
+            frame.alpha_composite(logo, (lx, max(0, ly)))
         else:
             r = 26
-            ly = int(round(42 + float_y))
+            ly = 42
             d.ellipse((self.cx - r, ly - r, self.cx + r, ly + r), fill=(52, 211, 153, 255))
 
         _update_layered_rgba(self._hwnd, frame, self._win_x, self._win_y)
@@ -403,9 +423,6 @@ class DynamicIsland:
             self._cur_h = self._target_h
             self._vel_h = 0.0
 
-        if not (self._paused or self._status == "Paused"):
-            self._pulse_phase += 0.08
-
         self._render_frame()
         self._anim_job = self.win.after(16, self._animate)
 
@@ -423,6 +440,8 @@ class DynamicIsland:
         self._render_frame()
         if self._input_visible:
             self._reposition_input()
+        if self._checklist_visible:
+            self._position_checklist()
 
     def _on_release(self, event) -> None:
         if self._drag_moved:
@@ -464,6 +483,7 @@ class DynamicIsland:
         if self._input_visible:
             self._input_visible = False
             self._input_win.withdraw()
+        self.hide_checklist()
         self.win.withdraw()
 
     def set_status(self, status: str) -> None:
@@ -475,6 +495,98 @@ class DynamicIsland:
             self._display_text = display
             self._target_w = float(COMPACT_W)
             self._target_h = float(COMPACT_H)
+
+    def _position_checklist(self) -> None:
+        if self._checklist_visible:
+            self._checklist_win.geometry(f"+{self._win_x + 30}+{self._win_y + 166}")
+
+    def set_checklist(self, payload: dict) -> None:
+        """Show task progress without exposing internal target numbers."""
+        if self._checklist_hide_job:
+            try:
+                self.win.after_cancel(self._checklist_hide_job)
+            except Exception:
+                pass
+            self._checklist_hide_job = None
+        for child in self._checklist_frame.winfo_children():
+            child.destroy()
+
+        tasks = [str(t)[:90] for t in payload.get("tasks", [])[:8]]
+        completed = {int(i) for i in payload.get("completed", []) if isinstance(i, int)}
+        active = int(payload.get("active", -1))
+        state = str(payload.get("state", "running"))
+        header = "Task checklist"
+        header_icon, header_color = "●", "#047857"
+        if state == "done":
+            header = "All steps complete"
+            header_icon, header_color = "✓", "#059669"
+        elif state == "failed":
+            header = "Task paused"
+            header_icon, header_color = "!", "#B91C1C"
+        completed_count = sum(1 for i in range(len(tasks)) if i in completed)
+        head = tk.Frame(self._checklist_frame, bg="#CCFBF1")
+        head.pack(fill="x", pady=(0, 5))
+        tk.Label(
+            head, text=header_icon, bg="#CCFBF1", fg=header_color, font=("Segoe UI", 12, "bold")
+        ).pack(side="left", padx=(0, 8))
+        tk.Label(
+            head, text=header, bg="#CCFBF1", fg="#0F172A",
+            font=("Segoe UI", 10, "bold"), anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        tk.Label(
+            head, text=f"{completed_count}/{len(tasks)}", bg="#CCFBF1", fg="#3F6259",
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+
+        progress = tk.Canvas(self._checklist_frame, height=4, bg="#A7F3D0", bd=0, highlightthickness=0)
+        progress.pack(fill="x", pady=(0, 7))
+        fill_width = int(330 * completed_count / max(1, len(tasks)))
+        if fill_width:
+            progress.create_rectangle(0, 0, fill_width, 4, fill="#10B981", outline="")
+
+        for index, task in enumerate(tasks):
+            if index in completed:
+                icon, color, row_bg, text_color = "✓", "#059669", "#CCFBF1", "#334155"
+            elif index == active and state == "running":
+                icon, color, row_bg, text_color = "●", "#047857", "#A7F3D0", "#0F172A"
+            elif index == active and state == "failed":
+                icon, color, row_bg, text_color = "!", "#B91C1C", "#FECACA", "#450A0A"
+            else:
+                icon, color, row_bg, text_color = "○", "#64748B", "#CCFBF1", "#334155"
+            row = tk.Frame(self._checklist_frame, bg=row_bg, padx=7, pady=4)
+            row.pack(fill="x", pady=1)
+            tk.Label(row, text=icon, bg=row_bg, fg=color, width=2, anchor="w", font=("Segoe UI", 10, "bold")).pack(side="left")
+            tk.Label(row, text=task, bg=row_bg, fg=text_color, anchor="w", justify="left", wraplength=310, font=("Segoe UI", 9)).pack(side="left", fill="x", expand=True)
+
+        if state == "failed" and payload.get("message"):
+            tk.Label(
+                self._checklist_frame, text=str(payload["message"])[:120],
+                bg="#CCFBF1", fg="#B91C1C", anchor="w", justify="left",
+                wraplength=310, font=("Segoe UI", 8),
+            ).pack(fill="x", pady=(5, 0))
+
+        self._checklist_visible = True
+        self._position_checklist()
+        self._checklist_win.update_idletasks()
+        self._checklist_win.geometry(
+            f"360x{self._checklist_frame.winfo_reqheight() + 2}+{self._win_x + 30}+{self._win_y + 166}"
+        )
+        self._checklist_win.deiconify()
+        self._checklist_win.lift()
+        self._checklist_win.attributes("-topmost", True)
+        if state in {"done", "failed"}:
+            delay = 6000 if state == "failed" else 4000
+            self._checklist_hide_job = self.win.after(delay, self.hide_checklist)
+
+    def hide_checklist(self) -> None:
+        if self._checklist_hide_job:
+            try:
+                self.win.after_cancel(self._checklist_hide_job)
+            except Exception:
+                pass
+            self._checklist_hide_job = None
+        self._checklist_visible = False
+        self._checklist_win.withdraw()
 
     def show_reply(self, text: str, auto_hide_ms: int = 7000) -> None:
         clean = (text or "").strip()
@@ -535,6 +647,10 @@ class DynamicIsland:
         self.hide()
         try:
             self._input_win.destroy()
+        except Exception:
+            pass
+        try:
+            self._checklist_win.destroy()
         except Exception:
             pass
         try:

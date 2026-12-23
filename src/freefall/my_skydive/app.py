@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from . import APP_CREDIT, APP_NAME, APP_VERSION, LICENSE_TEXT
 from .autostart import is_autostart_enabled, set_autostart
+from .executor import execute_actions
 from .history import clear_history, load_history
 from .hotkeys import GlobalHotkeyListener
 from .icons import make_card_icon, make_sidebar_badge
@@ -260,17 +261,6 @@ class MySkydiveApp:
         spacer.pack(fill="both", expand=True)
         self._bind_drag(self.sidebar)
         self._bind_drag(spacer)
-
-        # Bottom sidebar rounded GitHub card (MySkydive branding)
-        credit_cv = tk.Canvas(self.sidebar, width=191, height=48, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
-        credit_cv.pack(padx=12, pady=(0, 8))
-        self._credit_bg_img = ImageTk.PhotoImage(
-            _round_rect_img(191, 48, 11, CARD_BG, DIVIDER, 1, SIDEBAR_BG), master=self.root
-        )
-        credit_cv.create_image(0, 0, anchor="nw", image=self._credit_bg_img)
-        credit_cv.create_text(14, 17, text="★  MySkydive on GitHub", fill=FG, font=("Segoe UI", 8, "bold"), anchor="w")
-        credit_cv.create_text(14, 33, text="david-8837/skydive • MIT", fill=FG_MUTED, font=("Segoe UI", 7), anchor="w")
-        credit_cv.bind("<Button-1>", lambda _e: self.show_tab("about"))
 
         ver_row = tk.Frame(self.sidebar, bg=SIDEBAR_BG, padx=14, pady=8)
         ver_row.pack(fill="x")
@@ -972,11 +962,22 @@ class MySkydiveApp:
             ("Local 'Hey Skydive' wake word", self.wake_word_var, "Uses built-in Windows speech offline. No cloud audio."),
             ("Double-Space to wake", self.double_space_var, "Two quick Space taps open or toggle My Skydive."),
         ):
-            wr = tk.Frame(wbox, bg=CARD_BG, pady=5)
+            wr = tk.Frame(wbox, bg=CARD_BG, pady=6)
             wr.pack(fill="x")
-            tk.Label(wr, text=lbl, fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
-            tk.Label(wr, text=desc, fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
-            self._pill_switch(wr, var).pack(side="right")
+            copy = tk.Frame(wr, bg=CARD_BG)
+            copy.pack(side="left", fill="x", expand=True, padx=(0, 12))
+            tk.Label(copy, text=lbl, fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(fill="x")
+            tk.Label(
+                copy,
+                text=desc,
+                fg=FG_MUTED,
+                bg=CARD_BG,
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=460,
+            ).pack(fill="x", pady=(2, 0))
+            self._pill_switch(wr, var).pack(side="right", padx=(4, 0))
 
     def _render_shortcuts(self) -> None:
         self._section_title("Shortcuts", "Global keyboard controls that work from any Windows app.")
@@ -1501,8 +1502,10 @@ class MySkydiveApp:
             on_reply=lambda t: self.root.after(0, lambda tx=t: self.island.show_reply(tx)),
             on_error=lambda e: self.root.after(0, lambda err=e: (self.island.set_status("Error"), self.island.show_reply(err, auto_hide_ms=10000))),
             on_cursor=lambda cx, cy, kind: self.root.after(0, lambda x=cx, y=cy, k=kind: self.overlay.show_cursor(x, y, k)),
+            on_cursor_return=lambda: self.root.after(0, self.overlay.return_cursor),
             on_draw=lambda ops: self.root.after(0, lambda o=ops: self.overlay.apply(o, note_color=self.settings.note_text_color, normalized=True)),
             on_clear_marks=lambda: self.root.after(0, self.overlay.clear),
+            on_task_progress=lambda p: self.root.after(0, lambda payload=p: self.island.set_checklist(payload)),
             on_show_numbers=lambda tgts: self.root.after(0, lambda t=tgts: self.overlay.show_number_labels(t)),
             on_hide_numbers=lambda: self.root.after(0, self.overlay.hide_number_labels),
             on_memory_changed=lambda: self.root.after(0, self._refresh_memories_list),
@@ -1559,11 +1562,27 @@ class MySkydiveApp:
                     res = run_request(
                         text,
                         self.settings,
-                        screen_size=(sw, sh),
                         is_stopped=lambda: not self._active,
-                        on_cursor=lambda cx, cy, kind: self.root.after(0, lambda x=cx, y=cy, k=kind: self.overlay.show_cursor(x, y, k)),
-                        confirm_fn=_ask_confirm,
                     )
+                    if res.action_ops:
+                        count, msg, _ = execute_actions(
+                            res.action_ops,
+                            screen_w=sw,
+                            screen_h=sh,
+                            action_delay_s=self.settings.action_delay_s(),
+                            is_stopped=lambda: not self._active,
+                            on_cursor=lambda cx, cy, kind: self.root.after(
+                                0, lambda x=cx, y=cy, k=kind: self.overlay.show_cursor(x, y, k)
+                            ),
+                            on_cursor_return=lambda: self.root.after(0, self.overlay.return_cursor),
+                            confirm_fn=_ask_confirm,
+                            confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
+                        )
+                        if msg.startswith("Stopped safely"):
+                            res.ok = False
+                            res.error = msg
+                        elif count and not res.reply:
+                            res.reply = "Done."
                     if res.draw_ops:
                         self.root.after(0, lambda o=res.draw_ops: self.overlay.apply(o, note_color=self.settings.note_text_color, normalized=True))
                     if res.ok:

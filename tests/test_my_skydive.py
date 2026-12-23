@@ -6,6 +6,7 @@ from typing import AsyncIterator, Sequence
 
 from freefall.my_skydive.executor import execute_actions, norm_to_screen, parse_action_commands
 from freefall.my_skydive.hotkeys import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, DoubleEscDetector, parse_shortcut
+from freefall.my_skydive.live_session import _append_stream_text
 from freefall.my_skydive.overlay import parse_teach_commands
 from freefall.my_skydive.runner import build_provider, build_system_prompt, requires_confirmation, run_request
 from freefall.my_skydive.settings import (
@@ -193,6 +194,12 @@ def test_parse_and_execute_actions_dry_run():
     assert seen_says == ["Working...", "All set"]
 
 
+def test_live_reply_chunks_merge_without_repeating_overlap():
+    assert _append_stream_text("Opening the app", "Opening the app") == "Opening the app"
+    assert _append_stream_text("Opening", "Opening the app.") == "Opening the app."
+    assert _append_stream_text("Please open", "open the app.") == "Please open the app."
+
+
 def test_dangerous_combo_respects_confirmation():
     ops = parse_action_commands("press shift+delete")
     count, msg, _ = execute_actions(
@@ -206,6 +213,58 @@ def test_dangerous_combo_respects_confirmation():
     )
     assert count == 0
     assert "Cancelled" in msg
+
+
+def test_stop_cancels_click_during_preview(monkeypatch):
+    import freefall.my_skydive.executor as executor
+
+    stopped = False
+    clicks = []
+    returned = []
+
+    def stop_during_preview(_seconds):
+        nonlocal stopped
+        stopped = True
+
+    monkeypatch.setattr(executor, "CLICK_PREVIEW_SECONDS", 1.0)
+    monkeypatch.setattr(executor.time, "monotonic", lambda: 0.0)
+    monkeypatch.setattr(executor.time, "sleep", stop_during_preview)
+    monkeypatch.setattr(executor, "_win32_click", lambda *args, **kwargs: clicks.append((args, kwargs)))
+
+    count, msg, _ = executor.execute_actions(
+        [executor.ActionOp(kind="click", x=500, y=500)],
+        screen_w=1920,
+        screen_h=1080,
+        action_delay_s=0.0,
+        is_stopped=lambda: stopped,
+        on_cursor=lambda *_args: None,
+        on_cursor_return=lambda: returned.append(True),
+        dry_run=False,
+    )
+
+    assert count == 0
+    assert "before click" in msg
+    assert clicks == []
+    assert returned == [True]
+
+
+def test_click_returns_cursor_after_action(monkeypatch):
+    import freefall.my_skydive.executor as executor
+
+    returned = []
+    monkeypatch.setattr(executor, "CLICK_PREVIEW_SECONDS", 0.0)
+    count, _msg, _ = executor.execute_actions(
+        [executor.ActionOp(kind="click", x=500, y=500)],
+        screen_w=1920,
+        screen_h=1080,
+        action_delay_s=0.0,
+        is_stopped=lambda: False,
+        on_cursor=lambda *_args: None,
+        on_cursor_return=lambda: returned.append(True),
+        dry_run=False,
+    )
+    assert count == 1
+    assert returned == [True]
 
 
 def test_win32_input_struct_size():
@@ -251,10 +310,11 @@ def test_live_tools_respect_mode_and_safety():
 
     do_names = {t.name for t in build_live_tools("do_it")}
     assert {
-        "open_app", "click_at", "type_text", "press_key", "scroll_screen",
+        "click_at", "type_text", "press_key", "scroll_screen",
         "draw_mark", "clear_marks", "show_numbers", "hide_numbers",
         "click_number", "browser_tab", "arrange_side_by_side", "run_routine",
     }.issubset(do_names)
+    assert "open_app" not in do_names
 
     # Hard code-level block: show_me mode refuses open_app / click_at / type_text
     sess = RealTimeLiveSession(
@@ -326,7 +386,8 @@ def test_window_search_and_jiwa_tools():
     assert build_search_url("google", "   ") is None
 
     do_names = {t.name for t in build_live_tools("do_it")}
-    assert {"manage_window", "web_search", "save_screenshot"}.issubset(do_names)
+    assert {"manage_window", "save_screenshot", "task_progress"}.issubset(do_names)
+    assert "web_search" not in do_names
 
     show_names = {t.name for t in build_live_tools("show_me")}
     assert "manage_window" not in show_names
@@ -521,6 +582,7 @@ def test_multistep_wait_for_ui_tool_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
 
     assert "wait_for_ui" in {t.name for t in build_live_tools("do_it")}
+    assert "task_progress" in {t.name for t in build_live_tools("do_it")}
     assert "wait_for_ui" not in {t.name for t in build_live_tools("show_me")}
 
     # Blocked in show_me mode
@@ -545,6 +607,61 @@ def test_multistep_wait_for_ui_tool_and_safety():
     assert res["ok"] is True
     assert "0.2s" in res["result"]
 
+
+def test_task_progress_notifies_ui_and_validates(monkeypatch):
+    from types import SimpleNamespace
+    from freefall.my_skydive import live_session
+    from freefall.my_skydive.live_session import RealTimeLiveSession
+
+    updates = []
+    sess = RealTimeLiveSession(
+        AppSettings(mode="do_it"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        on_task_progress=updates.append,
+        api_key="test",
+    )
+    result = sess._execute_tool_call("task_progress", {
+        "tasks": ["Open browser", "Search YouTube"],
+        "completed": [0],
+        "active": 1,
+        "state": "running",
+    })
+    assert result["ok"] is True
+    assert updates[0]["completed"] == [0]
+    assert updates[0]["active"] == 1
+    bad = sess._execute_tool_call("task_progress", {"tasks": [], "completed": [], "active": -1, "state": "done"})
+    assert bad["ok"] is False
+
+    # A saved routine returns a plan; app launches still happen through Start search.
+    monkeypatch.setattr(live_session, "find_routine", lambda _name: SimpleNamespace(
+        name="Study mode", apps=["Notepad", "Chrome"], side_by_side=True
+    ))
+    routine = sess._execute_tool_call("run_routine", {"name": "Study mode"})
+    assert routine["apps"] == ["Notepad", "Chrome"]
+    assert routine["side_by_side"] is True
+    assert "through Start search" in routine["result"]
+
+
+def test_labeled_box_mark_centers_on_resolved_target(monkeypatch):
+    from freefall.my_skydive import live_session
+
+    monkeypatch.setattr(live_session, "find_element_center", lambda *a, **kw: (750.0, 520.0, "YouTube (1)"))
+    drawn = []
+    sess = live_session.RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        on_draw=drawn.extend,
+        api_key="test",
+    )
+    res = sess._execute_tool_call("draw_mark", {
+        "kind": "box", "x": 500, "y": 400, "w": 50, "h": 30, "label": "YouTube"
+    })
+    assert res["ok"] is True
+    assert drawn[0].args == (725.0, 505.0, 50.0, 30.0)
 
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
