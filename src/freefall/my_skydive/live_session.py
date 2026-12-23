@@ -40,9 +40,17 @@ from .labels import NumberLabelStore
 from .logger import log_error, log_info
 from .memory import add_memory, build_memories_block, remove_memory
 from .overlay import DrawOp
+from .retry_guard import RetryTracker
 from .routines import find_routine
 from .runner import build_profile_block, capture_screen_jpeg, get_last_capture_rect, requires_confirmation
 from .settings import AppSettings, get_api_key
+from .som import (
+    HiddenMarkStore,
+    annotate_frame_with_marks,
+    find_matching_marks,
+    format_ambiguous_question,
+    get_mouse_norm_position,
+)
 from .shortcuts import (
     find_desktop_shortcut as _find_desktop_shortcut,
     get_desktop_and_start_menu_dirs as _get_desktop_and_start_menu_dirs,
@@ -319,6 +327,21 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
             },
         ),
         ToolSpec(
+            name="click_mark",
+            description=(
+                "INTERNAL Set-of-Mark click: click a tiny hidden number badge visible ONLY on the screenshot copy sent to you. "
+                "NEVER mention or show mark numbers to the user in voice, chat, or on screen."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "mark_id": {"type": "integer", "description": "Hidden mark number from the screenshot copy"},
+                    "button": {"type": "string", "enum": ["left", "right", "double"]},
+                },
+                "required": ["mark_id"],
+            },
+        ),
+        ToolSpec(
             name="browser_tab",
             description="Manage browser tabs directly: new_tab, next_tab, previous_tab, close_tab, reopen_tab.",
             parameters={
@@ -500,6 +523,8 @@ class RealTimeLiveSession:
         self._pending_text: asyncio.Queue[str] | None = None
         self._running = False
         self._labels = NumberLabelStore()
+        self._hidden_marks = HiddenMarkStore()
+        self._retry_tracker = RetryTracker(max_retries=2)
         self._timers = TimerManager(on_fire=lambda msg: self.on_reply(msg))
 
     @property
@@ -792,6 +817,39 @@ class RealTimeLiveSession:
             self._force_frame.set()
             return {"ok": True, "result": f"Started {routine.name} ({', '.join(opened)})."}
 
+        if name == "click_mark":
+            try:
+                mid = int(args.get("mark_id", 0))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "Invalid internal mark."}
+            mark = self._hidden_marks.get(mid)
+            if mark is None:
+                return {"ok": False, "needs_user_help": True, "result": "That item is no longer visible. Please ask the user to clarify."}
+            btn = str(args.get("button", "left")).lower()
+            kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
+            cap_rect = get_last_capture_rect()
+            ox = cap_rect["left"] if cap_rect else 0
+            oy = cap_rect["top"] if cap_rect else 0
+            rw = cap_rect["width"] if cap_rect else self.screen_w
+            rh = cap_rect["height"] if cap_rect else self.screen_h
+            count, msg, _ = execute_actions(
+                [ActionOp(kind=kind, x=mark.x, y=mark.y)],
+                screen_w=rw,
+                screen_h=rh,
+                origin_x=ox,
+                origin_y=oy,
+                action_delay_s=self.settings.action_delay_s(),
+                is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
+                on_cursor=self.on_cursor,
+                confirm_fn=self.confirm_fn,
+                confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
+            )
+            return {
+                "ok": count > 0,
+                "click_method": "hidden_som",
+                "result": f"Clicked '{mark.name}'." if count > 0 else msg,
+            }
+
         if name == "click_number":
             try:
                 num = int(args.get("number", 0))
@@ -908,6 +966,18 @@ class RealTimeLiveSession:
             x = float(args.get("x", 500))
             y = float(args.get("y", 500))
             target_desc = str(args.get("target", "")).strip()
+            # 0) Ambiguity check against fresh hidden marks (ask in plain words if >1 matches!)
+            if target_desc:
+                matches = find_matching_marks(target_desc, self._hidden_marks.all())
+                if len(matches) > 1:
+                    return {
+                        "ok": False,
+                        "ambiguous": True,
+                        "needs_user_help": True,
+                        "click_method": "ambiguous",
+                        "options": [m.name for m in matches[:4]],
+                        "result": format_ambiguous_question(target_desc, matches),
+                    }
             # 1) Windows UI Automation first (Per-Monitor DPI-aware v2, filler-word cleanup, password-safe)
             if target_desc:
                 uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
@@ -1070,7 +1140,11 @@ class RealTimeLiveSession:
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
                 "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() or ASK the user instead of guessing blindly. "
-                "If click_at returns needs_user_help=true, do NOT retry blindly — politely ask the user where to click (or offer 'show numbers'). "
+                "HIDDEN SET-OF-MARK RULE: Screenshots sent to you may contain tiny numbered green badges added ONLY on your copy (the user cannot see them). "
+                "You may call click_mark(mark_id) to click an exact badge, but NEVER mention, read aloud, or refer to those numbers to the user in voice, chat, or on screen. "
+                "NATURAL SPEECH & AMBIGUITY: If the user says 'click that button' or 'open that', use our conversation and the provided mouse position context. "
+                "If more than one item matches, ask the user in plain words (e.g. 'the top-left Save or bottom-right Save?'). "
+                "RETRY RULE: After every action check screen_changed. Retry at most twice ONLY when can_retry=true; NEVER retry send, delete, or payment actions. If stop_and_tell_user=true, stop and tell the user in plain words. "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
                 + mode_guidance
@@ -1207,6 +1281,9 @@ class RealTimeLiveSession:
                                         78,
                                         private_app=self.settings.private_app,
                                     )
+                                    marks_now = self._hidden_marks.all()
+                                    if marks_now:
+                                        frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
                                     msg = {
                                         "realtimeInput": {
                                             "video": {
@@ -1235,6 +1312,10 @@ class RealTimeLiveSession:
                                         78,
                                         private_app=self.settings.private_app,
                                     )
+                                    # Refresh hidden marks & annotate ONLY the copy sent to Gemini
+                                    marks_now = self._hidden_marks.all()
+                                    if marks_now:
+                                        frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
                                     parts.append(
                                         {
                                             "inlineData": {
@@ -1245,7 +1326,19 @@ class RealTimeLiveSession:
                                     )
                                 except Exception as exc:
                                     log_error("live_text_capture", exc)
-                                parts.append({"text": txt})
+                                cap_r = get_last_capture_rect()
+                                mpos = get_mouse_norm_position(
+                                    cap_r["width"] if cap_r else self.screen_w,
+                                    cap_r["height"] if cap_r else self.screen_h,
+                                    cap_r["left"] if cap_r else 0,
+                                    cap_r["top"] if cap_r else 0,
+                                )
+                                ctx_note = ""
+                                if mpos is not None:
+                                    near = self._hidden_marks.nearest(mpos[0], mpos[1])
+                                    if near is not None and near.name:
+                                        ctx_note = f"\n[Mouse is near '{near.name}']"
+                                parts.append({"text": txt + ctx_note})
                                 msg = {
                                     "clientContent": {
                                         "turns": [{"role": "user", "parts": parts}],
@@ -1298,6 +1391,16 @@ class RealTimeLiveSession:
                                                 if changed
                                                 else "No visible screen change — the target may have missed or be still loading."
                                             )
+                                            action_ok = bool(result.get("ok")) and (changed or fname == "wait_for_ui")
+                                            action_key = f"{fname}:{str(fargs.get('target') or fargs.get('name') or fargs.get('mark_id') or '')[:40]}"
+                                            retry_meta = self._retry_tracker.record_outcome(action_key, fname, fargs, action_ok)
+                                            result.update(retry_meta)
+                                            if changed:
+                                                # Refresh hidden Set-of-Mark map after every real screen change
+                                                fresh_items = await asyncio.to_thread(
+                                                    list_interactive_elements, self.screen_w, self.screen_h, 36
+                                                )
+                                                self._hidden_marks.replace(fresh_items)
                                         if fname not in ("remember_fact", "forget_fact", "read_clipboard"):
                                             record_action(fname, str(result.get("result") or result.get("error") or ""), ok=bool(result.get("ok")))
                                         if result.get("ok") and fname in verify_tools:
@@ -1317,6 +1420,9 @@ class RealTimeLiveSession:
                                                 78,
                                                 private_app=self.settings.private_app,
                                             )
+                                            marks_now = self._hidden_marks.all()
+                                            if marks_now:
+                                                frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
                                             await ws.send(json.dumps({
                                                 "realtimeInput": {
                                                     "video": {

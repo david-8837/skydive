@@ -749,3 +749,73 @@ def test_hand_drawn_sketches_library():
     assert len(build_sketch("smiley face")) == 6
     assert len(build_sketch("ice cream")) == 10
     assert build_sketch("nonexistent_thing_xyz") is None
+
+
+def test_hidden_som_ambiguity_mouse_nearest_and_retry_guard():
+    import io
+    from PIL import Image
+    from freefall.my_skydive.live_session import RealTimeLiveSession
+    from freefall.my_skydive.retry_guard import RetryTracker, is_never_retry_action
+    from freefall.my_skydive.som import (
+        HiddenMarkStore,
+        annotate_frame_with_marks,
+        describe_screen_position,
+        find_matching_marks,
+        format_ambiguous_question,
+    )
+    from freefall.providers.base import Frame
+
+    # Hidden Set-of-Mark store + off-screen annotation copy (original untouched!)
+    store = HiddenMarkStore()
+    marks = store.replace([
+        {"name": "Save", "x": 120, "y": 100, "type": "Button"},
+        {"name": "Save", "x": 850, "y": 900, "type": "Button"},
+        {"name": "Open", "x": 500, "y": 500, "type": "Button"},
+    ])
+    assert len(marks) == 3
+    assert store.nearest(490, 510).name == "Open"
+
+    base_img = Image.new("RGB", (640, 360), (20, 20, 24))
+    buf = io.BytesIO()
+    base_img.save(buf, format="JPEG", quality=85)
+    orig_frame = Frame(jpeg=buf.getvalue(), width=640, height=360, t=0.0)
+    marked_frame = annotate_frame_with_marks(orig_frame, marks)
+    assert marked_frame.jpeg != orig_frame.jpeg  # copy has hidden badges
+    assert (marked_frame.width, marked_frame.height) == (640, 360)
+
+    # Ambiguity detection asks in plain words (NEVER mentions mark numbers!)
+    dupes = find_matching_marks("Save", marks)
+    assert len(dupes) == 2
+    assert describe_screen_position(120, 100) == "top-left"
+    assert describe_screen_position(850, 900) == "bottom-right"
+    q = format_ambiguous_question("Save", dupes)
+    assert "top-left" in q and "bottom-right" in q
+    assert "1" not in q and "2" in q  # count is fine; mark IDs are not listed
+
+    sess = RealTimeLiveSession(
+        AppSettings(mode="do_it"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    sess._hidden_marks = store
+    amb_res = sess._execute_tool_call("click_at", {"x": 120, "y": 100, "target": "Save"})
+    assert amb_res["ok"] is False and amb_res["ambiguous"] is True and amb_res["needs_user_help"] is True
+
+    # Retry guard: max 2 retries, NEVER retry send / delete / payment!
+    assert is_never_retry_action("click_at", {"target": "Send email"}) is True
+    assert is_never_retry_action("click_at", {"target": "Delete file"}) is True
+    assert is_never_retry_action("click_at", {"target": "Pay now"}) is True
+    assert is_never_retry_action("press_key", {"combo": "shift+delete"}) is True
+    assert is_never_retry_action("click_at", {"target": "Open folder"}) is False
+
+    rt = RetryTracker(max_retries=2)
+    r_pay = rt.record_outcome("k1", "click_at", {"target": "Pay now"}, False)
+    assert r_pay["can_retry"] is False and r_pay["stop_and_tell_user"] is True
+
+    r1 = rt.record_outcome("k2", "click_at", {"target": "Open"}, False)
+    r2 = rt.record_outcome("k2", "click_at", {"target": "Open"}, False)
+    r3 = rt.record_outcome("k2", "click_at", {"target": "Open"}, False)
+    assert r1["can_retry"] is True and r2["can_retry"] is True
+    assert r3["can_retry"] is False and r3["stop_and_tell_user"] is True
