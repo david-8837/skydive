@@ -661,3 +661,22 @@ def test_zoom_refine_crop_parse_and_screen_change():
     img_c = Image.new("L", (160, 90), 90)
     changed_diff, delta_diff = compute_screen_change(img_a, img_c)
     assert changed_diff is True and delta_diff > 10.0
+
+
+def test_click_at_asks_instead_of_guessing_when_unconfirmed(monkeypatch):
+    from freefall.my_skydive import live_session
+
+    monkeypatch.setattr(live_session, "find_element_center", lambda *a, **kw: None)
+    monkeypatch.setattr(live_session, "refine_click_with_zoom", lambda gx, gy, *a, **kw: (gx, gy, False))
+
+    sess = live_session.RealTimeLiveSession(
+        AppSettings(mode="do_it"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="fake-key",
+    )
+    res = sess._execute_tool_call("click_at", {"x": 500, "y": 500, "target": "mystery tiny icon"})
+    assert res["ok"] is False
+    assert res["needs_user_help"] is True
+    assert res["click_method"] == "unsure"

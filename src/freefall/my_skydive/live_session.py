@@ -790,6 +790,24 @@ class RealTimeLiveSession:
                         x = ((ref_sx - ox) / max(1, rw - 1)) * 1000.0
                         y = ((ref_sy - oy) / max(1, rh - 1)) * 1000.0
                         click_method = "zoom_refine"
+                    else:
+                        # Neither UIA nor zoomed second look confirmed the target -> ASK instead of guessing!
+                        return {
+                            "ok": False,
+                            "needs_user_help": True,
+                            "click_method": "unsure",
+                            "result": (
+                                f"I'm not sure where '{target_desc}' is. "
+                                "Could you point me there or say 'show numbers' so I can click the exact spot?"
+                            ),
+                        }
+                else:
+                    return {
+                        "ok": False,
+                        "needs_user_help": True,
+                        "click_method": "unsure",
+                        "result": f"I couldn't confirm '{target_desc}' via UI Automation. Say 'show numbers' or guide me where to click.",
+                    }
             btn = str(args.get("button", "left")).lower()
             kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
             ops.append(ActionOp(kind=kind, x=x, y=y))
@@ -905,7 +923,8 @@ class RealTimeLiveSession:
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
-                "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() to get exact badges instead of guessing blindly. "
+                "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() or ASK the user instead of guessing blindly. "
+                "If click_at returns needs_user_help=true, do NOT retry blindly — politely ask the user where to click (or offer 'show numbers'). "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
                 + mode_guidance

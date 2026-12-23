@@ -180,7 +180,7 @@ def compute_screen_change(
     if before.size != after.size:
         after = after.resize(before.size, Image.Resampling.BILINEAR)
     diff = ImageChops.difference(before, after)
-    data = list(diff.getdata())
+    data = list(diff.get_flattened_data() if hasattr(diff, "get_flattened_data") else diff.getdata())
     n = max(1, len(data))
     mean_diff = sum(data) / n
     hot_fraction = sum(1 for v in data if v >= pixel_delta_cutoff) / n
