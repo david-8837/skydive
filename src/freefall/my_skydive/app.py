@@ -27,6 +27,7 @@ from .updater import check_for_updates
 from .settings import (
     DEFAULT_MODELS,
     VALID_PROVIDERS,
+    VALID_VOICES,
     AppSettings,
     has_api_key,
     load_settings,
@@ -103,6 +104,7 @@ class MySkydiveApp:
         self.mspeed_var = tk.StringVar(value=self.settings.model_speed)
         self.aspeed_var = tk.StringVar(value=self.settings.action_speed)
         self.cspeed_var = tk.StringVar(value=self.settings.click_speed)
+        self.voice_var = tk.StringVar(value=self.settings.voice_name)
         self.sound_cues_var = tk.BooleanVar(value=self.settings.sound_cues)
         self.hotkey_var = tk.StringVar(value=self.settings.global_shortcut)
         self.vt_hotkey_var = tk.StringVar(value=self.settings.voice_text_shortcut)
@@ -910,7 +912,20 @@ class MySkydiveApp:
             ],
         )
 
-        sbox = self._group_box("Sound cues")
+        sbox = self._group_box("Voice & Sound")
+        vr = tk.Frame(sbox, bg=CARD_BG, pady=5)
+        vr.pack(fill="x")
+        tk.Label(vr, text="Friday voice", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
+        tk.Label(vr, text="Applies next time you start Friday.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
+        vmenu = tk.OptionMenu(vr, self.voice_var, *VALID_VOICES)
+        vmenu.configure(
+            bg=INPUT_BG, fg=FG, activebackground="#2A3A4A", activeforeground=FG,
+            relief="flat", highlightthickness=1, highlightbackground=DIVIDER,
+            font=("Segoe UI", 9), width=11, cursor="hand2",
+        )
+        vmenu["menu"].configure(bg=CARD_BG, fg=FG, activebackground=BLUE, activeforeground="#FFFFFF")
+        vmenu.pack(side="right")
+
         sr = tk.Frame(sbox, bg=CARD_BG, pady=5)
         sr.pack(fill="x")
         tk.Label(sr, text="Gentle listening chime", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
@@ -1348,6 +1363,7 @@ class MySkydiveApp:
         self.settings.model_speed = self.mspeed_var.get()
         self.settings.action_speed = self.aspeed_var.get()
         self.settings.click_speed = self.cspeed_var.get()
+        self.settings.voice_name = self.voice_var.get()
         self.settings.sound_cues = bool(self.sound_cues_var.get())
         self.settings.global_shortcut = self.hotkey_var.get().strip() or "Ctrl+Space"
         self.settings.voice_text_shortcut = self.vt_hotkey_var.get().strip() or "Ctrl+D"

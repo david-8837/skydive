@@ -1204,6 +1204,7 @@ class RealTimeLiveSession:
             max_fps=1.0,
             enable_context_compression=True,
             enable_session_resumption=True,
+            voice_name=self.settings.voice_name,
         )
         tools = build_live_tools(self.settings.mode)
         mode_guidance = (

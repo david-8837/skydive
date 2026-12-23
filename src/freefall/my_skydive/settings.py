@@ -20,6 +20,7 @@ VALID_PROVIDERS = ("gemini", "openai", "anthropic", "openrouter", "ollama", "lms
 VALID_MODEL_SPEEDS = ("Default", "Fastest")
 VALID_ACTION_SPEEDS = ("Deliberate", "Balanced", "Fast")
 VALID_CLICK_SPEEDS = ("Fast", "Normal", "Safe")
+VALID_VOICES = ("Aoede", "Kore", "Leda", "Zephyr", "Puck", "Charon", "Fenrir", "Orus")
 VALID_MODES = ("do_it", "show_me")
 VALID_STREAM_MODES = ("screenshot", "live")
 
@@ -93,6 +94,7 @@ class AppSettings:
     model_speed: str = "Default"
     action_speed: str = "Balanced"
     click_speed: str = "Normal"
+    voice_name: str = "Aoede"
     sound_cues: bool = True
     custom_instructions: str = ""
     global_shortcut: str = "Ctrl+Space"
@@ -123,6 +125,8 @@ class AppSettings:
             self.action_speed = "Balanced"
         if self.click_speed not in VALID_CLICK_SPEEDS:
             self.click_speed = "Normal"
+        if self.voice_name not in VALID_VOICES:
+            self.voice_name = "Aoede"
         self.sound_cues = bool(self.sound_cues)
         if self.mode not in VALID_MODES:
             self.mode = "do_it"

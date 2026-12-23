@@ -774,6 +774,20 @@ def test_hidden_mark_ids_stay_stable_on_refresh():
     new_banner_id = next(m.mark_id for m in second if m.name == "New Banner")
     assert new_banner_id not in (search_id, play_id)
 
+
+def test_voice_name_setting_and_gemini_live_speech_config():
+    from freefall.providers.gemini_live import LiveSessionConfig, build_setup_message
+
+    assert AppSettings().voice_name == "Aoede"
+    assert AppSettings(voice_name="Kore").normalized().voice_name == "Kore"
+    assert AppSettings(voice_name="InvalidVoice").normalized().voice_name == "Aoede"
+
+    cfg = LiveSessionConfig(voice_name="Zephyr")
+    msg = build_setup_message("gemini-4-live", cfg)
+    assert msg["setup"]["generationConfig"]["speechConfig"] == {
+        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Zephyr"}}
+    }
+
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
     from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta
