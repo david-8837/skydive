@@ -61,11 +61,12 @@ def _tap_media_key(vk: int, times: int = 1) -> None:
     if sys.platform != "win32":
         return
     user32 = ctypes.windll.user32
+    ext = 0x0001  # KEYEVENTF_EXTENDEDKEY (required for reliable media/volume keys)
     for _ in range(max(1, min(50, int(times)))):
-        user32.keybd_event(vk, 0, 0, 0)
-        time.sleep(0.01)
-        user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
-        time.sleep(0.01)
+        user32.keybd_event(vk, 0, ext, 0)
+        time.sleep(0.015)
+        user32.keybd_event(vk, 0, ext | KEYEVENTF_KEYUP, 0)
+        time.sleep(0.015)
 
 
 _CORE_AUDIO_CS = r"""
@@ -270,7 +271,7 @@ def _get_media_playback_state() -> str | None:
         "$s = if ($mgr) { $mgr.GetCurrentSession() } else { $null };"
         "if ($s) { $s.GetPlaybackInfo().PlaybackStatus.ToString() }"
     )
-    ok, out = _run_ps(ps, timeout=2.5)
+    ok, out = _run_ps(ps, timeout_s=2.5)
     val = (out or "").strip() if ok else ""
     return val if val in ("Playing", "Paused", "Stopped", "Opened", "Changing") else None
 

@@ -704,6 +704,9 @@ def test_click_speed_sound_cues_and_smart_media_pause(monkeypatch):
     play_cue("start", enabled=False)  # must be safe silent no-op
 
     taps = []
+    monkeypatch.setattr(system_controls, "_run_ps", lambda _s, timeout_s=6.0: (True, "Playing"))
+    assert system_controls._get_media_playback_state() == "Playing"
+
     monkeypatch.setattr(system_controls, "_tap_media_key", lambda vk, n=1: taps.append(vk))
     monkeypatch.setattr(system_controls, "_get_media_playback_state", lambda: "Paused")
     ok, msg = system_controls.media_control("pause")
