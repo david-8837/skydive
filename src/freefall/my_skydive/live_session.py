@@ -55,9 +55,11 @@ from .uia_helper import find_element_center, list_interactive_elements, stop_uia
 from .voice import resolve_input_device
 from .zoom_refine import capture_diff_thumb, compute_screen_change, refine_click_with_zoom
 from .window_tools import (
+    _find_target_hwnd,
     arrange_side_by_side,
     browser_tab_combo,
     build_search_url,
+    get_window_title,
     perform_browser_tab_action,
     perform_window_action,
     save_screenshot_png,
@@ -816,14 +818,51 @@ class RealTimeLiveSession:
             return {"ok": count > 0, "result": f"Clicked #{num} ({target.name})." if count > 0 else msg}
 
         if name == "web_search":
-            site = str(args.get("site", "google"))
+            import ctypes
+            import os
+            import sys
+
+            site = str(args.get("site", "google")).strip().lower()
             query = str(args.get("query", "")).strip()
             channel = bool(args.get("channel", False))
+            if not query:
+                return {"ok": False, "error": "Empty search query."}
+
+            # If YouTube is ALREADY open (e.g. user's signed-in Brave PWA YouTube app),
+            # search RIGHT INSIDE that window like a real human instead of opening another browser!
+            if site in ("youtube", "yt") and sys.platform == "win32":
+                yt_hwnd = 0
+                fg = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+                if fg and "youtube" in get_window_title(fg).lower():
+                    yt_hwnd = fg
+                else:
+                    yt_hwnd = _find_target_hwnd("youtube")
+                if yt_hwnd:
+                    try:
+                        ctypes.windll.user32.ShowWindow(yt_hwnd, 9)  # SW_RESTORE if minimized
+                        ctypes.windll.user32.SetForegroundWindow(yt_hwnd)
+                        time.sleep(0.2)
+                        from .executor import _win32_press_combo, _win32_type_text
+                        # '/' is YouTube's built-in shortcut to focus its Search box in any browser/PWA
+                        _win32_type_text("/", is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set())
+                        time.sleep(0.18)
+                        _win32_press_combo("ctrl+a")
+                        time.sleep(0.05)
+                        _win32_press_combo("backspace")
+                        time.sleep(0.05)
+                        _win32_type_text(query, is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set())
+                        time.sleep(0.12)
+                        _win32_press_combo("enter")
+                        time.sleep(1.1)
+                        self._force_frame.set()
+                        return {"ok": True, "result": f"Searched for '{query}' inside the open YouTube app."}
+                    except Exception as exc:
+                        log_error("in_app_youtube_search", exc)
+
             url = build_search_url(site, query, channel=channel)
             if not url:
                 return {"ok": False, "error": "Invalid search query or site."}
             try:
-                import os
                 os.startfile(url)
                 time.sleep(1.0)
                 self._force_frame.set()
@@ -1017,7 +1056,9 @@ class RealTimeLiveSession:
                 "5) Only speak your short final reply (e.g. 'Opened and playing it for you.' or 'Done.') after the FINAL requested step succeeds (or if a step fails/needs user confirmation). "
                 "When the user asks to open any app or website (like YouTube, Chrome, Notepad, Canva, Figma, Steam), "
                 "ALWAYS prefer calling open_app(name) directly instead of hunting for a desktop icon. "
-                "When the user asks to search YouTube or Google, ALWAYS call web_search(site, query) directly in 1 step. "
+                "IMPORTANT HUMAN-LIKE RULE: When an app or website (like your YouTube app) is ALREADY open on screen, "
+                "search and play RIGHT INSIDE that open window like a real human (click its search bar, type the query, press Enter, wait briefly, then click the result) — "
+                "do NOT open a second browser window! "
                 "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
                 "When the user asks to put two apps side by side, call arrange_side_by_side(left_app, right_app). "
                 "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
