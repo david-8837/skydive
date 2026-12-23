@@ -6,7 +6,7 @@ import ctypes
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import colorchooser, messagebox, ttk
+from tkinter import colorchooser
 
 from PIL import Image, ImageDraw, ImageTk
 

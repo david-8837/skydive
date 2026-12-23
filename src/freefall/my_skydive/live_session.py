@@ -54,7 +54,6 @@ from .som import (
 )
 from .shortcuts import (
     find_desktop_shortcut as _find_desktop_shortcut,
-    get_desktop_and_start_menu_dirs as _get_desktop_and_start_menu_dirs,
     score_shortcut_match as _score_shortcut_match,
 )
 from .sketches import AVAILABLE_SKETCHES, build_sketch
@@ -100,45 +99,6 @@ def _append_stream_text(existing: str, chunk: str) -> str:
         if old_key[-size:] == chunk_key[:size]:
             return old + chunk[size:]
     return old + chunk
-
-
-# Known friendly Windows app aliases for safe open_app()
-_APP_ALIASES: dict[str, str] = {
-    "notepad": "notepad.exe",
-    "calculator": "calc.exe",
-    "calc": "calc.exe",
-    "paint": "mspaint.exe",
-    "explorer": "explorer.exe",
-    "file explorer": "explorer.exe",
-    "files": "explorer.exe",
-    "settings": "ms-settings:",
-    "task manager": "taskmgr.exe",
-    "cmd": "cmd.exe",
-    "terminal": "wt.exe",
-    "powershell": "powershell.exe",
-    "chrome": "chrome",
-    "google chrome": "chrome",
-    "edge": "msedge",
-    "microsoft edge": "msedge",
-    "brave": "brave",
-    "firefox": "firefox",
-    "word": "winword",
-    "excel": "excel",
-    "powerpoint": "powerpnt",
-    "vscode": "code",
-    "vs code": "code",
-    "spotify": "spotify",
-    "snipping tool": "ms-screenclip:",
-    "vlc": "vlc",
-    "outlook": "outlook",
-    "teams": "msteams:",
-    "android studio": "studio64",
-    "youtube": "https://www.youtube.com",
-    "youtube music": "https://music.youtube.com",
-    "gmail": "https://mail.google.com",
-    "github": "https://github.com",
-    "whatsapp": "https://web.whatsapp.com",
-}
 
 
 # Shortcut discovery moved to shortcuts.py (re-exported above as _find_desktop_shortcut / _score_shortcut_match).
