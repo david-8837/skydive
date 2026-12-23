@@ -423,6 +423,20 @@ class TeachOverlay:
             self._draw_anim_job = self.win.after(14, self._step_draw_anim)
         else:
             self._draw_anim_job = None
+            if self._cursor_hide_job:
+                try:
+                    self.win.after_cancel(self._cursor_hide_job)
+                except Exception:
+                    pass
+            self._cursor_hide_job = self.win.after(900, self.hide_cursor)
+
+    def _rounded_rect_pts(self, x0: float, y0: float, x1: float, y1: float, r: float = 12.0) -> list[float]:
+        r = max(2.0, min(r, abs(x1 - x0) / 2.0, abs(y1 - y0) / 2.0))
+        return [
+            x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r,
+            x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1,
+            x0, y1, x0, y1 - r, x0, y0 + r, x0, y0,
+        ]
 
     def apply(self, ops: Sequence[DrawOp], note_color: str | None = None, *, normalized: bool = True) -> int:
         if note_color:
@@ -445,10 +459,17 @@ class TeachOverlay:
                     x2, y2 = self._to_px(x2, y2, True)
                     if y2 < 45 and y1 < y2:
                         y1 = min(self.screen_h - 20, y2 + 90)
-                self.draw_strokes_animated([[(x1, y1), (x2, y2)]], color=c, width=4, normalized=False)
-                self.canvas.create_line(x1, y1, x2, y2, fill=c, width=4, arrow=tk.LAST, arrowshape=(16, 20, 7))
+                # Subtle dark contrast outline so arrows pop on BOTH light & dark wallpapers.
+                self.canvas.create_line(
+                    x1, y1, x2, y2,
+                    fill="#0F172A", width=8, capstyle="round", arrow=tk.LAST, arrowshape=(18, 22, 9), tags="live_draw",
+                )
+                self.canvas.create_line(
+                    x1, y1, x2, y2,
+                    fill=c, width=4, capstyle="round", arrow=tk.LAST, arrowshape=(16, 20, 7), tags="live_draw",
+                )
                 if op.text:
-                    label_y = y1 + 8 if y1 < 36 else y1 - 28
+                    label_y = y1 + 10 if y1 < 42 else y1 - 36
                     self._draw_label(x1, label_y, op.text, c)
                 self.ops.append(op)
                 drawn += 1
@@ -456,11 +477,11 @@ class TeachOverlay:
                 x, y, r = op.args
                 px, py = self._to_px(x, y, normalized)
                 pr = (r / 1000.0) * min(self.screen_w, self.screen_h) if normalized else r
-                pr = max(12.0, pr)
-                # Animate circle as a smooth 36-point hand-drawn ring!
+                pr = max(14.0, pr)
+                # Animate circle as a smooth 40-point hand-drawn ring with clean label.
                 ring = [
-                    (px + pr * math.cos(2 * math.pi * i / 36), py + pr * math.sin(2 * math.pi * i / 36))
-                    for i in range(37)
+                    (px + pr * math.cos(2 * math.pi * i / 40), py + pr * math.sin(2 * math.pi * i / 40))
+                    for i in range(41)
                 ]
                 self.draw_strokes_animated([ring], color=c, width=4, label=op.text, normalized=False)
                 drawn += 1
@@ -469,8 +490,17 @@ class TeachOverlay:
                 px, py = self._to_px(x, y, normalized)
                 pw = (w / 1000.0) * self.screen_w if normalized else w
                 ph = (h / 1000.0) * self.screen_h if normalized else h
-                rect = [(px, py), (px + pw, py), (px + pw, py + ph), (px, py + ph), (px, py)]
-                self.draw_strokes_animated([rect], color=c, width=4, label=op.text, normalized=False)
+                pts = self._rounded_rect_pts(px, py, px + pw, py + ph, r=10.0)
+                self.canvas.create_line(
+                    pts + pts[:2], smooth=True, fill="#0F172A", width=8, capstyle="round", joinstyle="round", tags="live_draw",
+                )
+                self.canvas.create_line(
+                    pts + pts[:2], smooth=True, fill=c, width=4, capstyle="round", joinstyle="round", tags="live_draw",
+                )
+                if op.text:
+                    label_y = py + ph + 10 if (py < 48) else (py - 38)
+                    self._draw_label(px, label_y, op.text, c)
+                self.ops.append(op)
                 drawn += 1
             elif op.kind == "note" and len(op.args) == 2 and op.text:
                 x, y = op.args
@@ -481,19 +511,23 @@ class TeachOverlay:
         return drawn
 
     def _draw_label(self, x: float, y: float, text: str, color: str) -> None:
-        lx = max(12.0, min(self.screen_w - 220.0, x))
-        ly = max(12.0, min(self.screen_h - 48.0, y))
+        lx = max(14.0, min(self.screen_w - 280.0, x))
+        ly = max(14.0, min(self.screen_h - 60.0, y))
         tid = self.canvas.create_text(
-            lx, ly, text=text, fill=color, font=("Segoe UI", 12, "bold"), anchor="nw"
+            lx, ly, text=text, fill="#F8FAFC", font=("Segoe UI", 11, "bold"),
+            anchor="nw", width=260, tags="live_draw",
         )
         bbox = self.canvas.bbox(tid)
         if bbox:
-            pad = 6
-            rect = self.canvas.create_rectangle(
-                bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad,
-                fill="#0B1120", outline=color, width=2,
+            pad_x, pad_y = 11, 6
+            x0, y0 = bbox[0] - pad_x, bbox[1] - pad_y
+            x1, y1 = bbox[2] + pad_x, bbox[3] + pad_y
+            pts = self._rounded_rect_pts(x0, y0, x1, y1, r=10.0)
+            pill = self.canvas.create_polygon(
+                pts, smooth=True, fill="#0F172A", outline=color, width=2, tags="live_draw",
             )
-            self.canvas.tag_lower(rect, tid)
+            # Small glowing color dot indicator on the left edge inside the pill
+            self.canvas.tag_lower(pill, tid)
 
     def show_number_labels(self, targets: Sequence) -> None:
         """Draw crisp mint-green numbered badges on top of clickable UI elements."""
