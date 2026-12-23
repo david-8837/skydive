@@ -251,6 +251,11 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
 
     return draw_tools + [
         ToolSpec(
+            name="open_start_menu",
+            description="Open the Windows Start menu by clicking the taskbar Start button (with the green AI cursor) or pressing the Windows key if the taskbar is hidden. ALWAYS call this FIRST whenever the user asks to open any app, file, setting, or website (unless that app is already open on screen). Then type the name with type_text.",
+            parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
             name="click_at",
             description="Click a confirmed target. ALWAYS provide target as a short visible name or clear description (for example 'Search', 'Address and search bar', 'Back', 'the blue folder icon named Reports'). The app first resolves target to the exact center with Windows UI Automation, then uses a zoomed image to verify the location if needed. Never click from coordinates alone. x and y are the approximate 0-1000 normalized screen-grid location used only to help locate the named target. Always prefer click_mark(mark_id) whenever a private numbered badge is visible on the target.",
             parameters={
@@ -925,6 +930,37 @@ class RealTimeLiveSession:
             )
             return {"ok": count > 0, "result": f"Clicked #{num} ({target.name})." if count > 0 else msg}
 
+        if name == "open_start_menu":
+            if self.settings.mode != "do_it":
+                return {"ok": False, "error": "Disabled in Show Me How mode."}
+            # Locate the real Windows taskbar Start button via UIA, then click it visibly.
+            start_target = None
+            try:
+                start_target = find_element_center("Start", screen_w=self.screen_w, screen_h=self.screen_h)
+            except Exception as exc:
+                log_error("start_button_uia", exc)
+            if start_target is not None:
+                sx_norm, sy_norm, _matched = start_target
+                ops_start = [ActionOp(kind="click", x=sx_norm, y=sy_norm)]
+            else:
+                ops_start = [ActionOp(kind="press", combo="win")]
+            count, msg, _ = execute_actions(
+                ops_start,
+                screen_w=self.screen_w,
+                screen_h=self.screen_h,
+                action_delay_s=self.settings.action_delay_s(),
+                is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
+                on_cursor=self.on_cursor,
+                on_cursor_return=self.on_cursor_return,
+                confirm_fn=self.confirm_fn,
+                confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
+            )
+            if count > 0:
+                time.sleep(0.45)
+                self._force_frame.set()
+                return {"ok": True, "result": "Opened Start menu. Now type the app name with type_text."}
+            return {"ok": False, "error": msg}
+
         if name == "manage_window":
             action = str(args.get("action", "")).strip().lower()
             target = str(args.get("target", "active")).strip() or "active"
@@ -994,8 +1030,8 @@ class RealTimeLiveSession:
                             "needs_user_help": True,
                             "click_method": "unsure",
                             "result": (
-                                f"I'm not sure where '{target_desc}' is. "
-                                "Could you point me there or say 'show numbers' so I can click the exact spot?"
+                                f"I'm not sure where '{target_desc}' is on the current screen. "
+                                "If the app is not open yet, call open_start_menu() first."
                             ),
                         }
                 else:
@@ -1003,7 +1039,7 @@ class RealTimeLiveSession:
                         "ok": False,
                         "needs_user_help": True,
                         "click_method": "unsure",
-                        "result": f"I couldn't confirm '{target_desc}' via UI Automation. Say 'show numbers' or guide me where to click.",
+                        "result": f"I couldn't confirm '{target_desc}'. If it isn't open yet, call open_start_menu() first.",
                     }
             btn = str(args.get("button", "left")).lower()
             kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
@@ -1130,8 +1166,8 @@ class RealTimeLiveSession:
                 "6) Only speak your short final reply (e.g. 'Done.' or 'Played and paused it.') after the FINAL requested step is verified complete (or if a step fails/needs user confirmation). "
                 "WORKFLOW KNOWLEDGE RULE: Work out the normal steps needed to achieve the user's goal without asking them to teach you common app workflows. Use the current screen to identify exact controls and results. Infer routine navigation and loading steps, but do not invent user choices when results are ambiguous. "
                 "SCREEN CHECK RULE: Perform at most ONE screen-changing tool action per tool response. Do not batch clicks, typing, or key presses. Wait for its tool result and updated screenshot before choosing the next action. This makes each step use fresh screen information and prevents later tasks from being skipped or aimed at an old screen. "
-                "APP OPENING RULE: If the requested app is already open, use that window instead of launching another copy. Whenever the user asks to open ANY app, file, setting, or anything else, ALWAYS use the Start button (click the taskbar Start button with click_mark, or press_key('win') if needed) — do NOT use Win+S! Type the exact name of what they asked for, wait briefly for Start menu search results, click the matching result via click_mark(mark_id) (or press Enter), and VERIFY on the fresh screenshot that the app really opened before ticking the step done. Never open apps by clicking desktop shortcuts or using a direct launch tool. For websites, open a browser through the Start button if not already open, then click its address bar with click_mark and type the site. "
-                "VISIBLE SEARCH RULE: Never use a direct search command, construct a search URL, or use a browser shortcut to submit a search. When asked to search in an open app or website, ALWAYS use click_mark on its visible search box (otherwise click_at), type the query with type_text, press Enter with press_key, wait briefly, and verify the screen really changed to show the search results. If no browser is open, launch one through the Start button first. "
+                "APP OPENING RULE: If the requested app is already open, use that window instead of launching another copy. Whenever the user asks to open ANY app, file, setting, or anything else, ALWAYS call open_start_menu() FIRST (it clicks the real Start button on the taskbar or presses the Windows key) — do NOT use Win+S and do NOT click desktop icons! After Start menu opens, type the exact name with type_text, wait briefly for search results, click the matching result via click_mark(mark_id) (or press Enter), and VERIFY on the fresh screenshot that the app really opened before ticking the step done. For websites, open a browser through open_start_menu() if not already open, then click its address bar with click_mark and type the site. "
+                "VISIBLE SEARCH RULE: Never use a direct search command, construct a search URL, or use a browser shortcut to submit a search. When asked to search in an open app or website, ALWAYS use click_mark on its visible search box (otherwise click_at), type the query with type_text, press Enter with press_key, wait briefly, and verify the screen really changed to show the search results. If no browser is open, launch one through open_start_menu() first. "
                 "IMPORTANT HUMAN-LIKE RULE: When an app or website (like your YouTube app) is ALREADY open on screen, search and play RIGHT INSIDE that open window using its visible controls — do NOT open a second browser window! "
                 "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
                 "When the user asks to put two apps side by side, call arrange_side_by_side(left_app, right_app). "
@@ -1371,6 +1407,7 @@ class RealTimeLiveSession:
                                     responses = []
                                     did_ui_action = False
                                     verify_tools = (
+                                        "open_start_menu",
                                         "click_at", "click_mark", "click_number",
                                         "type_text", "press_key", "scroll_screen",
                                         "manage_window", "browser_tab", "arrange_side_by_side",
@@ -1422,7 +1459,14 @@ class RealTimeLiveSession:
                                                 )
                                                 self._hidden_marks.replace(fresh_items)
                                         if fname not in ("remember_fact", "forget_fact", "read_clipboard", "task_progress"):
-                                            record_action(fname, str(result.get("result") or result.get("error") or ""), ok=bool(result.get("ok")))
+                                            detail = str(result.get("result") or result.get("error") or "")
+                                            if fname == "click_at" and fargs.get("target"):
+                                                detail = f"{fargs['target']}: {detail}"
+                                            elif fname == "click_mark" and fargs.get("mark_id") is not None:
+                                                detail = f"mark #{fargs['mark_id']}: {detail}"
+                                            elif fname == "press_key" and fargs.get("combo"):
+                                                detail = f"{fargs['combo']}: {detail}"
+                                            record_action(fname, detail, ok=bool(result.get("ok")))
                                         if result.get("ok") and fname in verify_tools:
                                             did_ui_action = True
                                             result = dict(result)
