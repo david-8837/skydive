@@ -544,3 +544,31 @@ def test_multistep_wait_for_ui_tool_and_safety():
     res = sess_do._execute_tool_call("wait_for_ui", {"seconds": 0.2})
     assert res["ok"] is True
     assert "0.2s" in res["result"]
+
+
+def test_volume_and_brightness_controls_and_safety():
+    from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
+    from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta
+
+    assert clamp_percent(-10) == 0
+    assert clamp_percent(140) == 100
+    assert clamp_percent(30.4) == 30
+    assert resolve_step_delta("little") == 8
+    assert resolve_step_delta("medium") == 16
+    assert resolve_step_delta("lot") == 30
+
+    do_names = {t.name for t in build_live_tools("do_it")}
+    show_names = {t.name for t in build_live_tools("show_me")}
+    assert {"set_volume", "set_brightness"}.issubset(do_names)
+    assert "set_volume" not in show_names
+    assert "set_brightness" not in show_names
+
+    sess = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    assert sess._execute_tool_call("set_volume", {"action": "set", "percent": 30})["ok"] is False
+    assert sess._execute_tool_call("set_brightness", {"action": "down", "amount": "little"})["ok"] is False

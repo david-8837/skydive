@@ -41,6 +41,7 @@ from .shortcuts import (
     get_desktop_and_start_menu_dirs as _get_desktop_and_start_menu_dirs,
     score_shortcut_match as _score_shortcut_match,
 )
+from .system_controls import set_brightness, set_volume
 from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
 from .voice import resolve_input_device
 from .window_tools import (
@@ -302,6 +303,32 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                 "required": [],
             },
         ),
+        ToolSpec(
+            name="set_volume",
+            description="Control Windows master volume: increase/decrease (a little, medium, a lot), set an exact percentage (0-100), mute, or unmute.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["set", "up", "down", "mute", "unmute"]},
+                    "percent": {"type": "number", "description": "Exact volume 0-100 when action='set'"},
+                    "amount": {"type": "string", "enum": ["little", "medium", "lot"]},
+                },
+                "required": ["action"],
+            },
+        ),
+        ToolSpec(
+            name="set_brightness",
+            description="Control Windows screen brightness: increase/decrease (a little, medium, a lot) or set an exact percentage (0-100).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["set", "up", "down"]},
+                    "percent": {"type": "number", "description": "Exact brightness 0-100 when action='set'"},
+                    "amount": {"type": "string", "enum": ["little", "medium", "lot"]},
+                },
+                "required": ["action"],
+            },
+        ),
     ]
 
 
@@ -500,6 +527,20 @@ class RealTimeLiveSession:
             if ok:
                 time.sleep(0.3)
                 self._force_frame.set()
+            return {"ok": ok, "result": msg}
+
+        if name == "set_volume":
+            action = str(args.get("action", "set")).strip().lower()
+            pct = args.get("percent")
+            amount = str(args.get("amount", "medium")).strip().lower()
+            ok, msg = set_volume(action, percent=(float(pct) if pct is not None else None), amount=amount)
+            return {"ok": ok, "result": msg}
+
+        if name == "set_brightness":
+            action = str(args.get("action", "set")).strip().lower()
+            pct = args.get("percent")
+            amount = str(args.get("amount", "medium")).strip().lower()
+            ok, msg = set_brightness(action, percent=(float(pct) if pct is not None else None), amount=amount)
             return {"ok": ok, "result": msg}
 
         if name == "wait_for_ui":
@@ -733,6 +774,7 @@ class RealTimeLiveSession:
                 "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
+                "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() to get exact badges instead of guessing blindly. "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
