@@ -989,10 +989,14 @@ class RealTimeLiveSession:
                     "click_method": "missing_target",
                     "result": "I need the visible name or a clear description of what to click so I can verify its exact position.",
                 }
-            # 0) Ambiguity check against fresh hidden marks (ask in plain words if >1 matches!)
+            # 0) Check fresh hidden numbered marks first (always use exact mark when 1 matches; ask if >1!)
             if target_desc:
                 matches = find_matching_marks(target_desc, self._hidden_marks.all())
-                if len(matches) > 1:
+                if len(matches) == 1:
+                    x, y = matches[0].x, matches[0].y
+                    used_uia_full_screen = True
+                    click_method = "hidden_mark"
+                elif len(matches) > 1:
                     return {
                         "ok": False,
                         "ambiguous": True,
@@ -1001,8 +1005,8 @@ class RealTimeLiveSession:
                         "options": [m.name for m in matches[:4]],
                         "result": format_ambiguous_question(target_desc, matches),
                     }
-            # 1) Windows UI Automation first (Per-Monitor DPI-aware v2, filler-word cleanup, password-safe)
-            if target_desc:
+            # 1) Windows UI Automation fallback (Per-Monitor DPI-aware v2, filler-word cleanup, password-safe)
+            if target_desc and click_method != "hidden_mark":
                 uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
                 if uia_hit is not None:
                     x, y, _matched = uia_hit
