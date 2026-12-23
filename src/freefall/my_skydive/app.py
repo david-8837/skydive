@@ -127,6 +127,8 @@ class MySkydiveApp:
             on_stop=self.stop_session,
             on_open_settings=self.open_settings_window,
             on_send_text=self.send_text_to_live,
+            on_toggle_mute=self.toggle_mute,
+            muted=self.settings.muted,
         )
 
         self._nav_buttons: dict[str, tk.Frame] = {}
@@ -1490,6 +1492,12 @@ class MySkydiveApp:
             screen_size=(sw, sh),
         )
         self._live.start()
+
+    def toggle_mute(self) -> None:
+        self.settings.muted = not self.settings.muted
+        save_settings(self.settings)
+        self.island.set_muted(self.settings.muted)
+        self.island.show_reply("Mic muted" if self.settings.muted else "Mic unmuted", auto_hide_ms=1800)
 
     def toggle_pause(self) -> None:
         if not self._live:

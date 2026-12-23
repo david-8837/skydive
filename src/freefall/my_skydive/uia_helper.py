@@ -13,9 +13,32 @@ Safety:
 from __future__ import annotations
 
 import json
+import queue
 import subprocess
 import sys
 import threading
+
+UIA_QUERY_TIMEOUT_S = 2.5
+
+
+def _readline_with_timeout(proc: subprocess.Popen, timeout_s: float = UIA_QUERY_TIMEOUT_S) -> str | None:
+    """Read one stdout line from `proc` with a strict timeout (returns None on timeout/EOF)."""
+    if proc.stdout is None:
+        return None
+    q: queue.Queue[str | None] = queue.Queue(maxsize=1)
+
+    def _reader() -> None:
+        try:
+            q.put(proc.stdout.readline())
+        except Exception:
+            q.put(None)
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    try:
+        return q.get(timeout=timeout_s)
+    except queue.Empty:
+        return None
 
 _WORKER_SCRIPT = r"""
 $ErrorActionPreference = "SilentlyContinue"
@@ -215,16 +238,16 @@ class PersistentUIAWorker:
                 payload = json.dumps({"query": clean, "screen_w": int(screen_w), "screen_h": int(screen_h)})
                 self._proc.stdin.write(payload + "\n")
                 self._proc.stdin.flush()
-                line = self._proc.stdout.readline()
+                line = _readline_with_timeout(self._proc, UIA_QUERY_TIMEOUT_S)
                 if not line:
-                    self._ready = False
+                    self._stop_locked()
                     return None
                 data = json.loads(line.strip())
                 if data.get("ok"):
                     return float(data["x"]), float(data["y"]), str(data.get("name", ""))
                 return None
             except Exception:
-                self._ready = False
+                self._stop_locked()
                 return None
 
     def list_elements(self, screen_w: int = 1920, screen_h: int = 1080, max_items: int = 36) -> list[dict]:
@@ -247,16 +270,16 @@ class PersistentUIAWorker:
                 })
                 self._proc.stdin.write(payload + "\n")
                 self._proc.stdin.flush()
-                line = self._proc.stdout.readline()
+                line = _readline_with_timeout(self._proc, UIA_QUERY_TIMEOUT_S)
                 if not line:
-                    self._ready = False
+                    self._stop_locked()
                     return []
                 data = json.loads(line.strip())
                 if data.get("ok") and isinstance(data.get("items"), list):
                     return data["items"]
                 return []
             except Exception:
-                self._ready = False
+                self._stop_locked()
                 return []
 
     def _stop_locked(self) -> None:

@@ -680,3 +680,26 @@ def test_click_at_asks_instead_of_guessing_when_unconfirmed(monkeypatch):
     assert res["ok"] is False
     assert res["needs_user_help"] is True
     assert res["click_method"] == "unsure"
+
+
+def test_uia_timeout_helper():
+    import io
+    import time
+    from freefall.my_skydive.uia_helper import _readline_with_timeout
+
+    class _FastProc:
+        stdout = io.StringIO('{"ok":true}\n')
+
+    assert _readline_with_timeout(_FastProc(), timeout_s=0.5) == '{"ok":true}\n'
+
+    class _SlowStream:
+        def readline(self):
+            time.sleep(1.0)
+            return '{"ok":false}\n'
+
+    class _SlowProc:
+        stdout = _SlowStream()
+
+    t0 = time.perf_counter()
+    assert _readline_with_timeout(_SlowProc(), timeout_s=0.15) is None
+    assert (time.perf_counter() - t0) < 0.6

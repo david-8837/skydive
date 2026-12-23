@@ -27,11 +27,11 @@ PILL_BORDER_PAUSED = (245, 158, 11, 210)
 PILL_TEXT_RGBA = (15, 23, 42, 255)
 ACCENT_HEX = "#10B981"
 
-COMPACT_W = 160
+COMPACT_W = 196
 COMPACT_H = 44
 MAX_EXPANDED_W = 480
 PAD_LEFT = 22
-STOP_ZONE = 56
+STOP_ZONE = 92  # room for circular Mic Mute + Stop buttons on the right
 
 
 def _load_font(size_px: int, bold: bool = True):
@@ -170,8 +170,8 @@ def _wrap_text(text: str, font, max_text_w: int) -> tuple[list[str], int, int]:
     return lines, max_w, len(lines) * line_h
 
 
-def _render_morph_pill(width: int, height: int, *, paused: bool = False) -> Image.Image:
-    """Render a silky 4x supersampled rounded capsule with TRUE alpha anti-aliasing."""
+def _render_morph_pill(width: int, height: int, *, paused: bool = False, muted: bool = False) -> Image.Image:
+    """Render a silky 4x supersampled rounded capsule with Mic Mute + Stop circles."""
     scale = 4
     w = max(80, int(width))
     h = max(36, int(height))
@@ -190,20 +190,41 @@ def _render_morph_pill(width: int, height: int, *, paused: bool = False) -> Imag
         width=max(2, int(1.2 * scale)),
     )
 
-    # Crisp circular black Stop button pinned smoothly to the right edge
     btn_d = 30 * scale
-    bx1 = W - btn_d - 7 * scale
     by1 = (H - btn_d) // 2
-    d.ellipse((bx1, by1, bx1 + btn_d, by1 + btn_d), fill=(15, 15, 18, 255))
 
+    # 1) Circular black Stop button on the right edge
+    sx1 = W - btn_d - 7 * scale
+    d.ellipse((sx1, by1, sx1 + btn_d, by1 + btn_d), fill=(15, 15, 18, 255))
     sq = int(btn_d * 0.36)
-    sx1 = bx1 + (btn_d - sq) // 2
-    sy1 = by1 + (btn_d - sq) // 2
+    qx1 = sx1 + (btn_d - sq) // 2
+    qy1 = by1 + (btn_d - sq) // 2
     d.rounded_rectangle(
-        (sx1, sy1, sx1 + sq, sy1 + sq),
+        (qx1, qy1, qx1 + sq, qy1 + sq),
         radius=max(3, sq // 4),
         fill=(255, 255, 255, 255),
     )
+
+    # 2) Circular one-tap Mic Mute button immediately left of Stop
+    mx1 = sx1 - btn_d - 6 * scale
+    mcx = mx1 + btn_d // 2
+    mcy = by1 + btn_d // 2
+    mic_bg = (239, 68, 68, 255) if muted else (38, 42, 48, 235)
+    d.ellipse((mx1, by1, mx1 + btn_d, by1 + btn_d), fill=mic_bg)
+    # Crisp vector mic capsule
+    d.rounded_rectangle(
+        (mcx - 3 * scale, mcy - 7 * scale, mcx + 3 * scale, mcy + 1 * scale),
+        radius=3 * scale,
+        fill=(255, 255, 255, 255),
+    )
+    # U-cradle arc & stand
+    d.arc((mcx - 6 * scale, mcy - 4 * scale, mcx + 6 * scale, mcy + 5 * scale), start=0, end=180, fill=(255, 255, 255, 255), width=max(2, int(1.6 * scale)))
+    d.line((mcx, mcy + 5 * scale, mcx, mcy + 8 * scale), fill=(255, 255, 255, 255), width=max(2, int(1.6 * scale)))
+    d.line((mcx - 4 * scale, mcy + 8 * scale, mcx + 4 * scale, mcy + 8 * scale), fill=(255, 255, 255, 255), width=max(2, int(1.6 * scale)))
+    if muted:
+        # Crisp diagonal slash when muted
+        d.line((mcx - 7 * scale, mcy - 7 * scale, mcx + 7 * scale, mcy + 7 * scale), fill=(255, 255, 255, 255), width=max(3, int(2.2 * scale)))
+
     return img.resize((w, h), Image.Resampling.LANCZOS)
 
 
@@ -218,11 +239,15 @@ class DynamicIsland:
         on_stop: Callable[[], None],
         on_open_settings: Callable[[], None],
         on_send_text: Callable[[str], None],
+        on_toggle_mute: Callable[[], None] | None = None,
+        muted: bool = False,
     ):
         self.on_toggle_pause = on_toggle_pause
         self.on_stop = on_stop
         self.on_open_settings = on_open_settings
         self.on_send_text = on_send_text
+        self.on_toggle_mute = on_toggle_mute
+        self._muted = bool(muted)
 
         self.win = tk.Toplevel(master)
         self.win.title("My Skydive Island")
@@ -249,7 +274,7 @@ class DynamicIsland:
         self._vel_h = 0.0
         self._target_w = float(COMPACT_W)
         self._target_h = float(COMPACT_H)
-        self._last_pill_key = (0, 0, False)
+        self._last_pill_key = (0, 0, False, False)
         self._cached_pill: Image.Image | None = None
 
         self._display_text = "Listening"
@@ -308,9 +333,9 @@ class DynamicIsland:
     def _render_frame(self) -> None:
         iw = max(COMPACT_W, int(round(self._cur_w)))
         ih = max(COMPACT_H, int(round(self._cur_h)))
-        key = (iw, ih, self._paused)
+        key = (iw, ih, self._paused, self._muted)
         if key != self._last_pill_key or self._cached_pill is None:
-            self._cached_pill = _render_morph_pill(iw, ih, paused=self._paused)
+            self._cached_pill = _render_morph_pill(iw, ih, paused=self._paused, muted=self._muted)
             self._last_pill_key = key
 
         frame = Image.new("RGBA", (self._w, self._h), (0, 0, 0, 0))
@@ -333,8 +358,8 @@ class DynamicIsland:
             bb = d.textbbox((0, 0), self._display_text, font=self._font_status)
             tw = bb[2] - bb[0]
             th = bb[3] - bb[1]
-            # Center inside the left portion (away from the Stop circle)
-            avail_w = iw - 42
+            # Center inside the left portion (away from Mic Mute + Stop circles)
+            avail_w = iw - 78
             tx = px + (avail_w - tw) // 2
             ty = py + (ih - th) // 2 - 2
             d.text((tx, ty), self._display_text, fill=PILL_TEXT_RGBA, font=self._font_status)
@@ -409,10 +434,17 @@ class DynamicIsland:
         pill_top = self._pill_top
         pill_bot = self._pill_top + int(self._cur_h)
         if pill_top <= local_y <= pill_bot:
-            if (pill_right - 44) <= local_x <= pill_right:
+            if (pill_right - 40) <= local_x <= pill_right:
                 self.on_stop()
-            elif pill_left <= local_x < (pill_right - 44):
+            elif (pill_right - 78) <= local_x < (pill_right - 40):
+                if self.on_toggle_mute:
+                    self.on_toggle_mute()
+            elif pill_left <= local_x < (pill_right - 78):
                 self.on_toggle_pause()
+
+    def set_muted(self, muted: bool) -> None:
+        self._muted = bool(muted)
+        self._render_frame()
 
     def show(self) -> None:
         self.win.deiconify()
