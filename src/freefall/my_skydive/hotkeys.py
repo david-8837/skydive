@@ -80,16 +80,45 @@ class DoubleEscDetector:
         return False
 
 
+class DoubleSpaceDetector:
+    """Pure logic for detecting two quick Space taps without hijacking normal typing."""
+
+    def __init__(self, gap_s: float = 0.38, quiet_s: float = 0.25):
+        self.gap_s = gap_s
+        self.quiet_s = quiet_s
+        self._last_tap_up: float | None = None
+        self._last_other_key: float = -999.0
+
+    def note_other_key(self, now: float | None = None) -> None:
+        self._last_other_key = time.monotonic() if now is None else now
+        self._last_tap_up = None
+
+    def press(self, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else now
+        if self._last_tap_up is not None and (t - self._last_tap_up) <= self.gap_s:
+            self._last_tap_up = None
+            return True
+        if (t - self._last_other_key) < self.quiet_s:
+            self._last_tap_up = None
+            return False
+        self._last_tap_up = t
+        return False
+
+
 class GlobalHotkeyListener:
-    """Registers Windows global hotkeys and polls Esc-twice emergency stop."""
+    """Registers Windows global hotkeys and polls Esc-twice emergency stop (plus optional double-Space)."""
 
     def __init__(
         self,
         hotkeys: dict[int, tuple[str, Callable[[], None]]],
         on_double_esc: Callable[[], None],
+        on_double_space: Callable[[], None] | None = None,
+        double_space_enabled: bool = False,
     ):
         self.hotkeys = hotkeys
         self.on_double_esc = on_double_esc
+        self.on_double_space = on_double_space
+        self.double_space_enabled = bool(double_space_enabled)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._thread_id: int | None = None
@@ -124,7 +153,9 @@ class GlobalHotkeyListener:
                 self.registered.append(spec)
 
         esc_detector = DoubleEscDetector(window_s=1.0)
+        space_detector = DoubleSpaceDetector(gap_s=0.38, quiet_s=0.25)
         esc_was_down = False
+        space_was_down = False
         msg = wintypes.MSG()
         try:
             while not self._stop.is_set():
@@ -148,6 +179,22 @@ class GlobalHotkeyListener:
                         except Exception:
                             pass
                 esc_was_down = esc_down
+                # Optional double-Space wake gesture (never alters typing)
+                if self.double_space_enabled and self.on_double_space is not None:
+                    mod_down = any(
+                        bool(user32.GetAsyncKeyState(vk) & 0x8000)
+                        for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C)
+                    )
+                    space_down = bool(user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
+                    if mod_down:
+                        space_detector.note_other_key()
+                    elif space_down and not space_was_down:
+                        if space_detector.press():
+                            try:
+                                self.on_double_space()
+                            except Exception:
+                                pass
+                    space_was_down = space_down
                 time.sleep(0.025)
         finally:
             for hid in self.hotkeys:

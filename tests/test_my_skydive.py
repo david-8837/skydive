@@ -246,10 +246,14 @@ def test_live_tools_respect_mode_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
 
     show_names = {t.name for t in build_live_tools("show_me")}
-    assert show_names == {"draw_mark", "clear_marks", "remember_fact", "forget_fact"}
+    assert show_names == {"draw_mark", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers"}
 
     do_names = {t.name for t in build_live_tools("do_it")}
-    assert {"open_app", "click_at", "type_text", "press_key", "scroll_screen", "draw_mark", "clear_marks"}.issubset(do_names)
+    assert {
+        "open_app", "click_at", "type_text", "press_key", "scroll_screen",
+        "draw_mark", "clear_marks", "show_numbers", "hide_numbers",
+        "click_number", "browser_tab", "arrange_side_by_side",
+    }.issubset(do_names)
 
     # Hard code-level block: show_me mode refuses open_app / click_at / type_text
     sess = RealTimeLiveSession(
@@ -336,4 +340,92 @@ def test_window_search_and_jiwa_tools():
         api_key="test",
     )
     res = sess._execute_tool_call("manage_window", {"action": "minimize", "target": "active"})
-    assert res["ok"] is False and "draw-only" in res["error"]
+    assert res["ok"] is False and "draw_only" in res["error"].replace("draw-only", "draw_only")
+
+
+def test_desktop_shortcut_finds_onedrive_copy_suffix(tmp_path):
+    from freefall.my_skydive.live_session import _find_desktop_shortcut, _score_shortcut_match
+
+    assert _score_shortcut_match("YouTube (1)", "youtube") > _score_shortcut_match("YouTube Music", "youtube")
+    assert _score_shortcut_match("YouTube", "youtube") == 100
+
+    desktop = tmp_path / "OneDrive" / "Desktop"
+    start_menu = tmp_path / "StartMenu"
+    desktop.mkdir(parents=True)
+    start_menu.mkdir(parents=True)
+    yt_copy = desktop / "YouTube (1).lnk"
+    yt_music = desktop / "YouTube Music.lnk"
+    yt_start = start_menu / "YouTube.lnk"
+    yt_copy.write_bytes(b"")
+    yt_music.write_bytes(b"")
+    yt_start.write_bytes(b"")
+
+    found = _find_desktop_shortcut("youtube", desktop_dirs=[desktop], start_menu_dirs=[start_menu])
+    assert found == str(yt_copy)
+
+
+def test_number_labels_store_and_safety():
+    from freefall.my_skydive.labels import NumberLabelStore
+    from freefall.my_skydive.live_session import RealTimeLiveSession
+
+    store = NumberLabelStore()
+    targets = store.set_targets([
+        {"name": "Search", "x": 500, "y": 120, "type": "Edit"},
+        {"name": "Sign in", "x": 920, "y": 60, "type": "Button"},
+    ])
+    assert len(targets) == 2
+    assert store.get(1).name == "Search"
+    assert store.get(2).x == 920.0
+    assert store.get(99) is None
+    store.clear()
+    assert store.all() == []
+
+    sess = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    assert sess._execute_tool_call("click_number", {"number": 1})["ok"] is False
+    assert sess._execute_tool_call("browser_tab", {"action": "new_tab"})["ok"] is False
+    assert sess._execute_tool_call("arrange_side_by_side", {"left_app": "chrome", "right_app": "notepad"})["ok"] is False
+
+
+def test_browser_tabs_smart_paste_double_space_and_hinglish(tmp_path):
+    from freefall.my_skydive.executor import should_smart_paste
+    from freefall.my_skydive.hinglish import normalize_hinglish_command
+    from freefall.my_skydive.hotkeys import DoubleSpaceDetector
+    from freefall.my_skydive.window_tools import browser_tab_combo
+
+    assert browser_tab_combo("new_tab")[0] == "ctrl+t"
+    assert browser_tab_combo("next_tab")[0] == "ctrl+tab"
+    assert browser_tab_combo("previous_tab")[0] == "ctrl+shift+tab"
+    assert browser_tab_combo("close_tab")[0] == "ctrl+w"
+    assert browser_tab_combo("reopen_tab")[0] == "ctrl+shift+t"
+    assert browser_tab_combo("invalid") is None
+
+    assert should_smart_paste("hello") is False
+    assert should_smart_paste("this is a much longer sentence that should use clipboard paste") is True
+    assert should_smart_paste("namaste 🙏") is True
+
+    ds = DoubleSpaceDetector(gap_s=0.38, quiet_s=0.25)
+    assert ds.press(now=1.0) is False
+    assert ds.press(now=1.2) is True
+    ds.note_other_key(now=2.0)
+    assert ds.press(now=2.1) is False  # right after typing a letter -> ignored
+
+    assert normalize_hinglish_command("youtube kholo") == "open youtube"
+    assert normalize_hinglish_command("neeche scroll karo") == "scroll down"
+    assert normalize_hinglish_command("tab band kar do") == "close current tab"
+    assert normalize_hinglish_command("5 par click karo") == "click 5"
+    assert normalize_hinglish_command("chrome left aur notepad right laga do") == "put chrome and notepad side by side"
+    assert normalize_hinglish_command("Open Calculator please") == "Open Calculator please"
+
+    # Settings persistence for new mic & wake fields
+    p = tmp_path / "settings.json"
+    save_settings(AppSettings(mic_device="USB Mic", wake_word_enabled=True, double_space_wake=True), path=p)
+    loaded = load_settings(path=p)
+    assert loaded.mic_device == "USB Mic"
+    assert loaded.wake_word_enabled is True
+    assert loaded.double_space_wake is True

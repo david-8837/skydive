@@ -27,6 +27,8 @@ from .settings import (
     save_settings,
     set_external_api_key,
 )
+from .voice import list_input_devices, resolve_input_device
+from .wake import LocalWakeWordListener
 from .theme import (
     AMBER,
     BLUE,
@@ -103,6 +105,12 @@ class MySkydiveApp:
         self.user_role_var = tk.StringVar(value=self.settings.user_role)
         self.user_bio_text = self.settings.user_bio
         self.confirm_close_var = tk.BooleanVar(value=self.settings.confirm_close_shortcuts)
+        self.mic_device_var = tk.StringVar(value=self.settings.mic_device or "System Default")
+        self.wake_word_var = tk.BooleanVar(value=self.settings.wake_word_enabled)
+        self.double_space_var = tk.BooleanVar(value=self.settings.double_space_wake)
+        self._mic_test_stream = None
+        self._mic_test_running = False
+        self._wake_listener: LocalWakeWordListener | None = None
         self._bio_widget: tk.Text | None = None
         self.custom_instructions_text = self.settings.custom_instructions
         self.status_var = tk.StringVar(value="Ready to launch")
@@ -849,6 +857,43 @@ class MySkydiveApp:
             fill=BLUE, outline=None, fg="#FFFFFF", width=190, height=36,
         ).pack(anchor="w", pady=(6, 0))
 
+        # --- Offline Mic Picker & Live Volume Meter ---
+        mbox = self._group_box("Microphone (offline test)")
+        mic_names = ["System Default"] + [name for _idx, name in list_input_devices()]
+        if self.mic_device_var.get() not in mic_names:
+            mic_names.append(self.mic_device_var.get())
+        self._setting_row(
+            mbox, "Input microphone",
+            lambda f: self._dark_dropdown(f, self.mic_device_var, tuple(mic_names)),
+            divider_after=True,
+        )
+        trow = tk.Frame(mbox, bg=CARD_BG, pady=6)
+        trow.pack(fill="x")
+        self._mic_meter = tk.Canvas(trow, width=220, height=12, bg=CARD_BG, highlightthickness=0)
+        self._mic_meter.pack(side="left", padx=(0, 12))
+        self._mic_meter.create_rectangle(0, 2, 220, 10, fill=INPUT_BG, outline="#48484D", width=1)
+        self._mic_meter_fill = self._mic_meter.create_rectangle(1, 3, 2, 9, fill=GREEN, outline="")
+        self._mic_status_lbl = tk.Label(trow, text="Offline — audio never leaves your PC", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8))
+        self._mic_status_lbl.pack(side="left")
+        self._mic_test_btn = self._rounded_button(trow, "Test Mic", self._toggle_mic_test, width=88, height=30)
+        self._mic_test_btn.pack(side="right")
+
+        # --- Quick Wake (Local Wake Word + Double-Space) ---
+        wbox = self._group_box("Quick Wake (optional)")
+        for lbl, var, desc in (
+            ("Local 'Hey Skydive' wake word", self.wake_word_var, "Uses built-in Windows speech offline. No cloud audio."),
+            ("Double-Space to wake", self.double_space_var, "Two quick Space taps open or toggle My Skydive."),
+        ):
+            wr = tk.Frame(wbox, bg=CARD_BG, pady=5)
+            wr.pack(fill="x")
+            tk.Label(wr, text=lbl, fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
+            tk.Label(wr, text=desc, fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
+            chk = tk.Checkbutton(
+                wr, variable=var, bg=CARD_BG, activebackground=CARD_BG,
+                selectcolor=BLUE, fg=FG, activeforeground=FG, relief="flat", highlightthickness=0,
+            )
+            chk.pack(side="right")
+
     def _render_shortcuts(self) -> None:
         self._section_title("Shortcuts", "Global keyboard controls that work from any Windows app.")
 
@@ -963,17 +1008,101 @@ class MySkydiveApp:
                 self._swatch_img = ImageTk.PhotoImage(_round_rect_img(24, 24, 6, chosen[1], "#48484D", 1, CARD_BG), master=self.root)
                 self._color_swatch.itemconfigure(self._swatch_item, image=self._swatch_img)
 
+    def _toggle_mic_test(self) -> None:
+        if self._mic_test_running:
+            self._stop_mic_test()
+            return
+        try:
+            import struct
+            import sounddevice as sd
+
+            dev_name = self.mic_device_var.get()
+            if dev_name == "System Default":
+                dev_name = ""
+            dev_idx = resolve_input_device(dev_name)
+            peak_ref = [0]
+
+            def _cb(indata, _frames, _t, _st):
+                try:
+                    pcm = bytes(indata)
+                    n = len(pcm) // 2
+                    if n > 0:
+                        samples = struct.unpack("<" + "h" * n, pcm[: n * 2])
+                        peak_ref[0] = max(abs(s) for s in samples)
+                except Exception:
+                    pass
+
+            self._mic_test_stream = sd.RawInputStream(
+                samplerate=16_000, channels=1, dtype="int16", device=dev_idx, blocksize=1600, callback=_cb
+            )
+            self._mic_test_stream.start()
+            self._mic_test_running = True
+            self._mic_status_lbl.configure(text="Speak now… (offline)")
+
+            def _pump():
+                if not self._mic_test_running:
+                    return
+                lvl = min(1.0, peak_ref[0] / 12000.0)
+                w = max(2, int(218 * lvl))
+                color = GREEN if peak_ref[0] >= 120 else AMBER
+                try:
+                    self._mic_meter.coords(self._mic_meter_fill, 1, 3, w, 9)
+                    self._mic_meter.itemconfigure(self._mic_meter_fill, fill=color)
+                    if peak_ref[0] < 120:
+                        self._mic_status_lbl.configure(text="Very quiet / muted (check Windows mic)")
+                    else:
+                        self._mic_status_lbl.configure(text=f"Mic working! Level {int(lvl * 100)}%")
+                except Exception:
+                    return
+                self.root.after(80, _pump)
+
+            _pump()
+        except Exception as exc:
+            self._mic_status_lbl.configure(text=f"Mic error: {str(exc)[:40]}")
+
+    def _stop_mic_test(self) -> None:
+        self._mic_test_running = False
+        st = self._mic_test_stream
+        self._mic_test_stream = None
+        if st is not None:
+            try:
+                st.stop()
+                st.close()
+            except Exception:
+                pass
+        try:
+            self._mic_meter.coords(self._mic_meter_fill, 1, 3, 2, 9)
+            self._mic_status_lbl.configure(text="Offline — audio never leaves your PC")
+        except Exception:
+            pass
+
     def _start_hotkeys(self) -> None:
         if hasattr(self, "hotkeys") and self.hotkeys:
             self.hotkeys.stop()
+        if self._wake_listener is not None:
+            self._wake_listener.stop()
+            self._wake_listener = None
         self.hotkeys = GlobalHotkeyListener(
             hotkeys={
                 1: (self.settings.global_shortcut, lambda: self.root.after(0, self._on_global_shortcut)),
                 2: (self.settings.voice_text_shortcut, lambda: self.root.after(0, self.toggle_pause)),
             },
             on_double_esc=lambda: self.root.after(0, self.stop_session),
+            on_double_space=lambda: self.root.after(0, self._on_wake_trigger),
+            double_space_enabled=self.settings.double_space_wake,
         )
         self.hotkeys.start()
+        if self.settings.wake_word_enabled:
+            self._wake_listener = LocalWakeWordListener(
+                on_wake=lambda: self.root.after(0, self._on_wake_trigger),
+            )
+            self._wake_listener.start()
+
+    def _on_wake_trigger(self) -> None:
+        if not self._active:
+            self.start_session()
+        else:
+            self.island.toggle_input()
 
     def _on_global_shortcut(self) -> None:
         if self._active:
@@ -998,6 +1127,10 @@ class MySkydiveApp:
         self.settings.user_role = self.user_role_var.get().strip()
         self.settings.user_bio = self.user_bio_text
         self.settings.confirm_close_shortcuts = bool(self.confirm_close_var.get())
+        mic_sel = self.mic_device_var.get().strip()
+        self.settings.mic_device = "" if mic_sel == "System Default" else mic_sel
+        self.settings.wake_word_enabled = bool(self.wake_word_var.get())
+        self.settings.double_space_wake = bool(self.double_space_var.get())
         save_settings(self.settings)
 
         if self.new_key_var.get().strip():
@@ -1146,6 +1279,8 @@ class MySkydiveApp:
             on_cursor=lambda cx, cy, kind: self.root.after(0, lambda x=cx, y=cy, k=kind: self.overlay.show_cursor(x, y, k)),
             on_draw=lambda ops: self.root.after(0, lambda o=ops: self.overlay.apply(o, note_color=self.settings.note_text_color, normalized=True)),
             on_clear_marks=lambda: self.root.after(0, self.overlay.clear),
+            on_show_numbers=lambda tgts: self.root.after(0, lambda t=tgts: self.overlay.show_number_labels(t)),
+            on_hide_numbers=lambda: self.root.after(0, self.overlay.hide_number_labels),
             on_memory_changed=lambda: self.root.after(0, self._refresh_memories_list),
             confirm_fn=ask_confirm,
             screen_size=(sw, sh),
@@ -1189,6 +1324,10 @@ class MySkydiveApp:
         self.root.focus_force()
 
     def close(self) -> None:
+        self._stop_mic_test()
+        if self._wake_listener is not None:
+            self._wake_listener.stop()
+            self._wake_listener = None
         if self._live:
             self._live.stop()
             self._live = None

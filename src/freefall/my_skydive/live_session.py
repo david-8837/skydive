@@ -28,12 +28,22 @@ from ..providers.gemini_live import (
     build_ws_url,
 )
 from .executor import ActionOp, execute_actions, norm_to_screen
+from .hinglish import normalize_hinglish_command
+from .labels import NumberLabelStore
 from .memory import add_memory, build_memories_block, remove_memory
 from .overlay import DrawOp
 from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
-from .uia_helper import find_element_center, stop_uia, warm_up_uia
-from .window_tools import build_search_url, perform_window_action, save_screenshot_png
+from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
+from .voice import resolve_input_device
+from .window_tools import (
+    arrange_side_by_side,
+    browser_tab_combo,
+    build_search_url,
+    perform_browser_tab_action,
+    perform_window_action,
+    save_screenshot_png,
+)
 
 MIC_SAMPLE_RATE = 16_000
 OUT_SAMPLE_RATE = 24_000
@@ -78,41 +88,120 @@ _APP_ALIASES: dict[str, str] = {
 }
 
 
-def _find_desktop_shortcut(name: str) -> str | None:
-    """Find a matching .lnk or .url shortcut on the user's or public Desktop (instant, 100% accurate)."""
+def _get_desktop_and_start_menu_dirs() -> tuple[list, list]:
+    """Return (desktop_dirs, start_menu_dirs), including OneDrive-redirected Desktop."""
+    import ctypes
     import os
+    import sys
+    from pathlib import Path
+
+    desktop_dirs: list[Path] = []
+    start_dirs: list[Path] = []
+
+    if sys.platform == "win32":
+        # Query Windows Shell directly so OneDrive-redirected Desktop is always found first
+        buf = ctypes.create_unicode_buffer(260)
+        for csidl in (0x0010, 0x0019):  # CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY
+            try:
+                if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
+                    desktop_dirs.append(Path(buf.value))
+            except Exception:
+                pass
+        for csidl in (0x0002, 0x0017):  # CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS
+            try:
+                if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
+                    start_dirs.append(Path(buf.value))
+            except Exception:
+                pass
+
+    onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer") or ""
+    if onedrive:
+        desktop_dirs.append(Path(onedrive) / "Desktop")
+    desktop_dirs.extend([
+        Path.home() / "OneDrive" / "Desktop",
+        Path.home() / "Desktop",
+        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
+    ])
+
+    def _dedupe(paths: list[Path]) -> list[Path]:
+        seen: set[str] = set()
+        out: list[Path] = []
+        for p in paths:
+            key = str(p).lower()
+            if key not in seen:
+                seen.add(key)
+                out.append(p)
+        return out
+
+    return _dedupe(desktop_dirs), _dedupe(start_dirs)
+
+
+def _score_shortcut_match(stem: str, query: str) -> int:
+    """Score a shortcut filename stem against query, handling copy suffixes like 'YouTube (1)'."""
+    import re
+
+    q = (query or "").strip().lower()
+    s = (stem or "").strip().lower()
+    if not q or not s:
+        return 0
+    s_base = re.sub(r"\s*\(\d+\)$", "", s).strip()
+    if s == q:
+        return 100
+    if s_base == q:
+        return 98  # e.g. 'YouTube (1)' beats 'YouTube Music' (80)
+    if s.startswith(q + " "):
+        return 80
+    if s.startswith(q):
+        return 75
+    if q in s:
+        return 55
+    return 0
+
+
+def _find_desktop_shortcut(
+    name: str,
+    *,
+    desktop_dirs: list | None = None,
+    start_menu_dirs: list | None = None,
+) -> str | None:
+    """Find a matching .lnk or .url shortcut, preferring the user's real Desktop (incl. OneDrive)."""
     from pathlib import Path
 
     q = (name or "").strip().lower()
     if not q or len(q) < 2:
         return None
-    dirs = [
-        Path.home() / "Desktop",
-        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
-    ]
-    best_path: str | None = None
-    best_score = 0
-    for d in dirs:
-        if not d.exists():
-            continue
-        try:
-            for item in d.iterdir():
-                if item.suffix.lower() not in (".lnk", ".url"):
-                    continue
-                stem = item.stem.lower()
-                score = 0
-                if stem == q:
-                    score = 100
-                elif stem.startswith(q):
-                    score = 80
-                elif q in stem:
-                    score = 60
-                if score > best_score:
-                    best_score = score
-                    best_path = str(item)
-        except OSError:
-            continue
-    return best_path
+    if desktop_dirs is None or start_menu_dirs is None:
+        d_dirs, s_dirs = _get_desktop_and_start_menu_dirs()
+        desktop_dirs = d_dirs if desktop_dirs is None else desktop_dirs
+        start_menu_dirs = s_dirs if start_menu_dirs is None else start_menu_dirs
+
+    def _best_in_dirs(dirs: list, *, recursive: bool, bonus: int) -> tuple[int, str | None]:
+        best_path: str | None = None
+        best_score = 0
+        for raw_d in dirs:
+            d = Path(raw_d)
+            if not d.exists():
+                continue
+            try:
+                it = d.rglob("*") if recursive else d.iterdir()
+                for item in it:
+                    if not item.is_file() or item.suffix.lower() not in (".lnk", ".url"):
+                        continue
+                    sc = _score_shortcut_match(item.stem, q)
+                    if sc > 0:
+                        total = sc + bonus
+                        if total > best_score:
+                            best_score = total
+                            best_path = str(item)
+            except OSError:
+                continue
+        return best_score, best_path
+
+    d_score, d_path = _best_in_dirs(desktop_dirs, recursive=False, bonus=20)
+    if d_path and d_score > 0:
+        return d_path
+    _s_score, s_path = _best_in_dirs(start_menu_dirs, recursive=True, bonus=0)
+    return s_path
 
 
 def build_live_tools(mode: str) -> list[ToolSpec]:
@@ -159,6 +248,16 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                 "properties": {"query": {"type": "string"}},
                 "required": ["query"],
             },
+        ),
+        ToolSpec(
+            name="show_numbers",
+            description="Show numbered green badges on clickable buttons, links, tabs, and inputs in the foreground window so the user can say 'click 5'.",
+            parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
+            name="hide_numbers",
+            description="Hide the numbered overlay badges.",
+            parameters={"type": "object", "properties": {}},
         ),
     ]
     if mode == "show_me":
@@ -253,6 +352,44 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
             description="Save a PNG screenshot of the current screen to Pictures\\MySkydive.",
             parameters={"type": "object", "properties": {}},
         ),
+        ToolSpec(
+            name="click_number",
+            description="Click the exact UI control shown with a numbered overlay badge after show_numbers().",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "number": {"type": "integer", "description": "Badge number to click"},
+                    "button": {"type": "string", "enum": ["left", "right", "double"]},
+                },
+                "required": ["number"],
+            },
+        ),
+        ToolSpec(
+            name="browser_tab",
+            description="Manage browser tabs directly: new_tab, next_tab, previous_tab, close_tab, reopen_tab.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["new_tab", "next_tab", "previous_tab", "close_tab", "reopen_tab"],
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
+        ToolSpec(
+            name="arrange_side_by_side",
+            description="Snap two apps side by side (left half and right half) in one step, e.g. Chrome and Notepad.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "left_app": {"type": "string"},
+                    "right_app": {"type": "string"},
+                },
+                "required": ["left_app", "right_app"],
+            },
+        ),
     ]
 
 
@@ -270,6 +407,8 @@ class RealTimeLiveSession:
         on_cursor: Callable[[int, int, str], None] | None = None,
         on_draw: Callable[[list[DrawOp]], None] | None = None,
         on_clear_marks: Callable[[], None] | None = None,
+        on_show_numbers: Callable[[list], None] | None = None,
+        on_hide_numbers: Callable[[], None] | None = None,
         on_memory_changed: Callable[[], None] | None = None,
         confirm_fn: Callable[[str], bool] | None = None,
         screen_size: tuple[int, int] = (1920, 1080),
@@ -284,6 +423,8 @@ class RealTimeLiveSession:
         self.on_cursor = on_cursor
         self.on_draw = on_draw
         self.on_clear_marks = on_clear_marks
+        self.on_show_numbers = on_show_numbers
+        self.on_hide_numbers = on_hide_numbers
         self.on_memory_changed = on_memory_changed
         self.confirm_fn = confirm_fn
         self.screen_w, self.screen_h = screen_size
@@ -296,6 +437,7 @@ class RealTimeLiveSession:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pending_text: asyncio.Queue[str] | None = None
         self._running = False
+        self._labels = NumberLabelStore()
 
     @property
     def paused(self) -> bool:
@@ -334,7 +476,7 @@ class RealTimeLiveSession:
         return True
 
     def send_text(self, text: str) -> None:
-        clean = (text or "").strip()
+        clean = normalize_hinglish_command((text or "").strip())
         if not clean or not self._loop or not self._pending_text:
             return
         self._loop.call_soon_threadsafe(self._pending_text.put_nowait, clean)
@@ -361,14 +503,31 @@ class RealTimeLiveSession:
         if self._stop_event.is_set() or self._paused.is_set():
             return {"ok": False, "error": "Stopped or paused by user."}
 
-        # Hard code-level guard: Show-me mode can ONLY draw or clear marks!
-        if self.settings.mode == "show_me" and name not in ("draw_mark", "clear_marks"):
+        # Hard code-level guard: Show-me mode can only draw, manage memories, or show/hide number labels.
+        _show_me_allowed = ("draw_mark", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers")
+        if self.settings.mode == "show_me" and name not in _show_me_allowed:
             return {"ok": False, "error": "Blocked: Show me how mode is draw-only."}
 
         if name == "clear_marks":
             if self.on_clear_marks:
                 self.on_clear_marks()
             return {"ok": True, "result": "Cleared all marks."}
+
+        if name == "show_numbers":
+            raw_items = list_interactive_elements(screen_w=self.screen_w, screen_h=self.screen_h, max_items=36)
+            targets = self._labels.set_targets(raw_items)
+            if self.on_show_numbers:
+                self.on_show_numbers(targets)
+            if not targets:
+                return {"ok": False, "result": "No clickable controls found in this window."}
+            summary = ", ".join(f"{t.number}={t.name}" for t in targets[:18] if t.name)
+            return {"ok": True, "result": f"Showing {len(targets)} numbered badges. {summary}"}
+
+        if name == "hide_numbers":
+            self._labels.clear()
+            if self.on_hide_numbers:
+                self.on_hide_numbers()
+            return {"ok": True, "result": "Hid number badges."}
 
         if name == "remember_fact":
             fact = str(args.get("fact", "")).strip()
@@ -407,6 +566,54 @@ class RealTimeLiveSession:
         if name == "save_screenshot":
             ok, path_or_err = save_screenshot_png()
             return {"ok": ok, "result": f"Saved screenshot to {path_or_err}." if ok else path_or_err}
+
+        if name == "browser_tab":
+            action = str(args.get("action", "")).strip().lower()
+            mapped = browser_tab_combo(action)
+            if mapped is None:
+                return {"ok": False, "error": f"Unknown browser tab action: {action}"}
+            if action == "close_tab" and self.settings.confirm_close_shortcuts and self.confirm_fn:
+                if not self.confirm_fn("Close the current tab?"):
+                    return {"ok": False, "error": "Cancelled by user."}
+            ok, msg = perform_browser_tab_action(action)
+            if ok:
+                time.sleep(0.25)
+                self._force_frame.set()
+            return {"ok": ok, "result": msg}
+
+        if name == "arrange_side_by_side":
+            left_app = str(args.get("left_app", "")).strip()
+            right_app = str(args.get("right_app", "")).strip()
+            ok, msg = arrange_side_by_side(left_app, right_app)
+            if ok:
+                time.sleep(0.3)
+                self._force_frame.set()
+            return {"ok": ok, "result": msg}
+
+        if name == "click_number":
+            try:
+                num = int(args.get("number", 0))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "Invalid badge number."}
+            target = self._labels.get(num)
+            if target is None:
+                return {"ok": False, "error": f"No badge #{num} is currently shown. Say 'show numbers' first."}
+            btn = str(args.get("button", "left")).lower()
+            kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
+            if self.on_hide_numbers:
+                self.on_hide_numbers()
+            self._labels.clear()
+            count, msg, _ = execute_actions(
+                [ActionOp(kind=kind, x=target.x, y=target.y)],
+                screen_w=self.screen_w,
+                screen_h=self.screen_h,
+                action_delay_s=self.settings.action_delay_s(),
+                is_stopped=lambda: self._stop_event.is_set() or self._paused.is_set(),
+                on_cursor=self.on_cursor,
+                confirm_fn=self.confirm_fn,
+                confirm_close_shortcuts=self.settings.confirm_close_shortcuts,
+            )
+            return {"ok": count > 0, "result": f"Clicked #{num} ({target.name})." if count > 0 else msg}
 
         if name == "web_search":
             site = str(args.get("site", "google"))
@@ -552,6 +759,9 @@ class RealTimeLiveSession:
                 "ALWAYS prefer calling open_app(name) directly instead of hunting for a desktop icon. "
                 "When the user asks to search YouTube or Google, ALWAYS call web_search(site, query) directly in 1 step. "
                 "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
+                "When the user asks to put two apps side by side, call arrange_side_by_side(left_app, right_app). "
+                "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
+                "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
                 + mode_guidance
@@ -586,6 +796,7 @@ class RealTimeLiveSession:
                 samplerate=MIC_SAMPLE_RATE,
                 channels=1,
                 dtype="int16",
+                device=resolve_input_device(self.settings.mic_device),
                 blocksize=1600,  # 100 ms chunks
                 callback=mic_cb,
             )

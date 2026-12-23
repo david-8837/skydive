@@ -253,9 +253,99 @@ class _INPUT(ctypes.Structure):
     _fields_ = [("type", ctypes.c_ulong), ("union", _INPUT_UNION)]
 
 
-def _win32_type_text(text: str, *, is_stopped: Callable[[], bool], char_delay_s: float = 0.015) -> bool:
-    """Type Unicode text one character at a time using SendInput. Returns False if stopped."""
+def should_smart_paste(text: str, threshold: int = 25) -> bool:
+    """Use clipboard paste for longer text or non-ASCII characters (emojis/Hindi)."""
+    if not text:
+        return False
+    if len(text) > threshold:
+        return True
+    return any(ord(ch) > 127 for ch in text)
+
+
+def _win32_clipboard_get_text() -> str | None:
+    """Read CF_UNICODETEXT from the Windows clipboard without extra packages."""
     if sys.platform != "win32":
+        return None
+    CF_UNICODETEXT = 13
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    if not user32.OpenClipboard(None):
+        return None
+    try:
+        if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+            return None
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def _win32_clipboard_set_text(text: str | None) -> bool:
+    """Write CF_UNICODETEXT (or clear when None) on the Windows clipboard."""
+    if sys.platform != "win32":
+        return False
+    CF_UNICODETEXT = 13
+    GMEM_MOVEABLE = 0x0002
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    if not user32.OpenClipboard(None):
+        return False
+    try:
+        user32.EmptyClipboard()
+        if text is None:
+            return True
+        data = text.encode("utf-16-le") + b"\x00\x00"
+        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not h_mem:
+            return False
+        ptr = kernel32.GlobalLock(h_mem)
+        if not ptr:
+            kernel32.GlobalFree(h_mem)
+            return False
+        ctypes.memmove(ptr, data, len(data))
+        kernel32.GlobalUnlock(h_mem)
+        if not user32.SetClipboardData(CF_UNICODETEXT, h_mem):
+            kernel32.GlobalFree(h_mem)
+            return False
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
+def _win32_smart_paste(text: str) -> bool:
+    """Paste long/Unicode text via clipboard and restore the previous clipboard text."""
+    if sys.platform != "win32":
+        return True
+    old_text = _win32_clipboard_get_text()
+    if not _win32_clipboard_set_text(text):
+        return False
+    try:
+        time.sleep(0.03)
+        _win32_press_combo("ctrl+v")
+        time.sleep(0.09)
+        return True
+    finally:
+        try:
+            _win32_clipboard_set_text(old_text)
+        except Exception:
+            pass
+
+
+def _win32_type_text(text: str, *, is_stopped: Callable[[], bool], char_delay_s: float = 0.015) -> bool:
+    """Type Unicode text using smart clipboard paste for long/Unicode strings, or SendInput per char."""
+    if sys.platform != "win32":
+        return True
+    if is_stopped():
+        return False
+    if should_smart_paste(text) and _win32_smart_paste(text):
         return True
     user32 = ctypes.windll.user32
     sz = ctypes.sizeof(_INPUT)

@@ -285,6 +285,39 @@ class TeachOverlay:
             )
             self.canvas.tag_lower(rect, tid)
 
+    def show_number_labels(self, targets: Sequence) -> None:
+        """Draw crisp mint-green numbered badges on top of clickable UI elements."""
+        self.hide_number_labels()
+        if not targets:
+            return
+        self.win.deiconify()
+        self.win.lift()
+        for t in targets:
+            px, py = self._to_px(float(t.x), float(t.y), True)
+            num_txt = str(int(t.number))
+            w = 24 if len(num_txt) == 1 else 30
+            h = 20
+            x0, y0 = max(2.0, px - w / 2), max(2.0, py - h / 2)
+            x1, y1 = min(self.screen_w - 2.0, x0 + w), min(self.screen_h - 2.0, y0 + h)
+            r = 8
+            pts = [
+                x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r,
+                x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1,
+                x0, y1, x0, y1 - r, x0, y0 + r, x0, y0,
+            ]
+            self.canvas.create_polygon(
+                pts, smooth=True, fill="#0D9488", outline="#ECFDF5", width=1.5, tags="number_labels"
+            )
+            self.canvas.create_text(
+                (x0 + x1) / 2, (y0 + y1) / 2,
+                text=num_txt, fill="#FFFFFF", font=("Segoe UI", 9, "bold"), tags="number_labels",
+            )
+
+    def hide_number_labels(self) -> None:
+        self.canvas.delete("number_labels")
+        if not self.ops and self._cursor_item is None:
+            self.win.withdraw()
+
     def destroy(self) -> None:
         try:
             self.win.destroy()

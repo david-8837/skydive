@@ -26,11 +26,42 @@ def wav_peak_level(wav_bytes: bytes) -> int:
     return max(abs(s) for s in samples)
 
 
+def list_input_devices() -> list[tuple[int, str]]:
+    """Return available microphone input devices as [(index, name), ...]."""
+    try:
+        import sounddevice as sd
+
+        devs = sd.query_devices()
+        out: list[tuple[int, str]] = []
+        seen: set[str] = set()
+        for idx, d in enumerate(devs):
+            if int(d.get("max_input_channels", 0)) > 0:
+                name = str(d.get("name", "")).strip()
+                if name and name not in seen:
+                    seen.add(name)
+                    out.append((idx, name))
+        return out
+    except Exception:
+        return []
+
+
+def resolve_input_device(device_name: str) -> int | None:
+    """Resolve a saved mic device name to its sounddevice index (or None for system default)."""
+    target = (device_name or "").strip().lower()
+    if not target or target in ("default", "system default"):
+        return None
+    for idx, name in list_input_devices():
+        if name.lower() == target or target in name.lower():
+            return idx
+    return None
+
+
 class MicRecorder:
     """Simple start/stop 16 kHz mono PCM16 recorder using sounddevice."""
 
-    def __init__(self, sample_rate: int = SAMPLE_RATE):
+    def __init__(self, sample_rate: int = SAMPLE_RATE, device_name: str = ""):
         self.sample_rate = sample_rate
+        self.device_name = device_name
         self._frames: list[bytes] = []
         self._stream = None
         self._lock = threading.Lock()
@@ -53,6 +84,7 @@ class MicRecorder:
                 samplerate=self.sample_rate,
                 channels=1,
                 dtype="int16",
+                device=resolve_input_device(self.device_name),
                 callback=callback,
             )
             self._stream.start()

@@ -70,6 +70,35 @@ function Find-BestElement([System.Windows.Automation.AutomationElement]$Root, [s
     return $best
 }
 
+function List-InteractiveElements([System.Windows.Automation.AutomationElement]$Root, [int]$ScreenW, [int]$ScreenH, [int]$MaxItems) {
+    $all = $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $items = @()
+    $seen = @{}
+    foreach ($el in $all) {
+        try {
+            if ($el.Current.IsPassword) { continue }
+            if ($el.Current.IsOffscreen) { continue }
+            $ct = $el.Current.ControlType.ProgrammaticName
+            if ($ct -notmatch "Button|Edit|Hyperlink|MenuItem|TabItem|ComboBox|ListItem|CheckBox") { continue }
+            $rect = $el.Current.BoundingRectangle
+            if ($rect.IsEmpty -or $rect.Width -lt 12 -or $rect.Height -lt 12) { continue }
+            if ($rect.Width -gt ($ScreenW * 0.85) -and $rect.Height -gt ($ScreenH * 0.85)) { continue }
+            $cx = $rect.Left + ($rect.Width / 2.0)
+            $cy = $rect.Top + ($rect.Height / 2.0)
+            if ($cx -lt 0 -or $cy -lt 0 -or $cx -gt $ScreenW -or $cy -gt $ScreenH) { continue }
+            $key = "$([math]::Round($cx / 18))_$([math]::Round($cy / 18))"
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            $name = ($el.Current.Name | Out-String).Trim()
+            if ($name.Length -gt 60) { $name = $name.Substring(0, 60) }
+            $nx = [math]::Round([math]::Max(0, [math]::Min(1000, ($cx / [math]::Max(1, $ScreenW)) * 1000.0)), 1)
+            $ny = [math]::Round([math]::Max(0, [math]::Min(1000, ($cy / [math]::Max(1, $ScreenH)) * 1000.0)), 1)
+            $items += @{ name = $name; x = $nx; y = $ny; type = ($ct -replace '^ControlType\.', '') }
+        } catch {}
+    }
+    return $items | Sort-Object @{Expression={[double]$_.y}}, @{Expression={[double]$_.x}} | Select-Object -First $MaxItems
+}
+
 [Console]::Out.WriteLine('{"ready":true}')
 [Console]::Out.Flush()
 
@@ -81,23 +110,35 @@ while ($true) {
     if ($line -eq "__EXIT__") { break }
     try {
         $req = $line | ConvertFrom-Json
-        $q = [string]$req.query
         $sw = [int]$req.screen_w
         $sh = [int]$req.screen_h
         $fg = [SkydiveFg]::GetForegroundWindow()
-        $found = $null
-        if ($fg -ne [IntPtr]::Zero) {
-            try {
-                $fgEl = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
-                $found = Find-BestElement $fgEl $q $sw $sh
-            } catch {}
-        }
-        if ($found) {
-            $nx = [math]::Max(0, [math]::Min(1000, ($found.cx / [math]::Max(1, $sw)) * 1000.0))
-            $ny = [math]::Max(0, [math]::Min(1000, ($found.cy / [math]::Max(1, $sh)) * 1000.0))
-            $resp = @{ ok = $true; x = [math]::Round($nx, 1); y = [math]::Round($ny, 1); name = $found.name; score = $found.score } | ConvertTo-Json -Compress
+        if ($req.op -eq "list") {
+            $maxN = if ($req.max_items) { [int]$req.max_items } else { 36 }
+            $list = @()
+            if ($fg -ne [IntPtr]::Zero) {
+                try {
+                    $fgEl = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
+                    $list = @(List-InteractiveElements $fgEl $sw $sh $maxN)
+                } catch {}
+            }
+            $resp = @{ ok = $true; items = $list } | ConvertTo-Json -Depth 4 -Compress
         } else {
-            $resp = '{"ok":false}'
+            $q = [string]$req.query
+            $found = $null
+            if ($fg -ne [IntPtr]::Zero) {
+                try {
+                    $fgEl = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
+                    $found = Find-BestElement $fgEl $q $sw $sh
+                } catch {}
+            }
+            if ($found) {
+                $nx = [math]::Max(0, [math]::Min(1000, ($found.cx / [math]::Max(1, $sw)) * 1000.0))
+                $ny = [math]::Max(0, [math]::Min(1000, ($found.cy / [math]::Max(1, $sh)) * 1000.0))
+                $resp = @{ ok = $true; x = [math]::Round($nx, 1); y = [math]::Round($ny, 1); name = $found.name; score = $found.score } | ConvertTo-Json -Compress
+            } else {
+                $resp = '{"ok":false}'
+            }
         }
     } catch {
         $resp = '{"ok":false}'
@@ -174,6 +215,38 @@ class PersistentUIAWorker:
                 self._ready = False
                 return None
 
+    def list_elements(self, screen_w: int = 1920, screen_h: int = 1080, max_items: int = 36) -> list[dict]:
+        """List visible interactive controls in the foreground window for numbered labels."""
+        if sys.platform != "win32":
+            return []
+        if not self._ready:
+            if not self._ensure_started():
+                return []
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None or not self._proc.stdin or not self._proc.stdout:
+                self._ready = False
+                return []
+            try:
+                payload = json.dumps({
+                    "op": "list",
+                    "screen_w": int(screen_w),
+                    "screen_h": int(screen_h),
+                    "max_items": int(max_items),
+                })
+                self._proc.stdin.write(payload + "\n")
+                self._proc.stdin.flush()
+                line = self._proc.stdout.readline()
+                if not line:
+                    self._ready = False
+                    return []
+                data = json.loads(line.strip())
+                if data.get("ok") and isinstance(data.get("items"), list):
+                    return data["items"]
+                return []
+            except Exception:
+                self._ready = False
+                return []
+
     def _stop_locked(self) -> None:
         proc = self._proc
         self._proc = None
@@ -215,3 +288,12 @@ def find_element_center(
 ) -> tuple[float, float, str] | None:
     """Instant UIA element lookup (returns None immediately if worker is still warming up)."""
     return _SHARED_WORKER.find(query, screen_w=screen_w, screen_h=screen_h)
+
+
+def list_interactive_elements(
+    screen_w: int = 1920,
+    screen_h: int = 1080,
+    max_items: int = 36,
+) -> list[dict]:
+    """List visible clickable elements in the foreground window for the numbered overlay."""
+    return _SHARED_WORKER.list_elements(screen_w=screen_w, screen_h=screen_h, max_items=max_items)

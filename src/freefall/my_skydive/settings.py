@@ -97,6 +97,9 @@ class AppSettings:
     user_role: str = ""
     user_bio: str = ""
     confirm_close_shortcuts: bool = True  # Ctrl+W / Alt+F4 prompt; send/delete/buy/pay/password stay ALWAYS ON
+    mic_device: str = ""
+    wake_word_enabled: bool = False
+    double_space_wake: bool = False
 
     def normalized(self) -> "AppSettings":
         if self.provider not in VALID_PROVIDERS:
@@ -123,6 +126,9 @@ class AppSettings:
         self.user_name = (self.user_name or "").strip()
         self.user_role = (self.user_role or "").strip()
         self.user_bio = (self.user_bio or "").strip()
+        self.mic_device = (self.mic_device or "").strip()
+        self.wake_word_enabled = bool(self.wake_word_enabled)
+        self.double_space_wake = bool(self.double_space_wake)
         self.consent_accepted_providers = list(dict.fromkeys(self.consent_accepted_providers))
         return self
 

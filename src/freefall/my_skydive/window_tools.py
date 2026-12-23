@@ -166,3 +166,49 @@ def perform_window_action(action: str, target: str = "active") -> tuple[bool, st
         user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
         return True, f"Closed {label}."
     return False, f"Unknown window action: {action}"
+
+
+_BROWSER_TAB_COMBOS: dict[str, tuple[str, str]] = {
+    "new_tab": ("ctrl+t", "Opened a new tab."),
+    "next_tab": ("ctrl+tab", "Switched to the next tab."),
+    "previous_tab": ("ctrl+shift+tab", "Switched to the previous tab."),
+    "prev_tab": ("ctrl+shift+tab", "Switched to the previous tab."),
+    "close_tab": ("ctrl+w", "Closed the current tab."),
+    "reopen_tab": ("ctrl+shift+t", "Reopened the closed tab."),
+}
+
+
+def browser_tab_combo(action: str) -> tuple[str, str] | None:
+    """Map a friendly browser tab action name to (hotkey_combo, reply_message)."""
+    act = (action or "").strip().lower().replace(" ", "_")
+    return _BROWSER_TAB_COMBOS.get(act)
+
+
+def perform_browser_tab_action(action: str) -> tuple[bool, str]:
+    """Send a browser tab shortcut to the active window."""
+    mapped = browser_tab_combo(action)
+    if mapped is None:
+        return False, f"Unknown browser tab action: {action}"
+    combo, reply = mapped
+    from .executor import _win32_press_combo
+    _win32_press_combo(combo)
+    return True, reply
+
+
+def arrange_side_by_side(left_app: str, right_app: str) -> tuple[bool, str]:
+    """Snap two named apps side by side (left half and right half) in one step."""
+    if sys.platform != "win32":
+        return False, "Window arrangement is supported on Windows only."
+    l_name = (left_app or "").strip()
+    r_name = (right_app or "").strip()
+    if not l_name or not r_name:
+        return False, "Please provide both a left app and a right app."
+    ok_l, msg_l = perform_window_action("snap_left", l_name)
+    ok_r, msg_r = perform_window_action("snap_right", r_name)
+    if ok_l and ok_r:
+        return True, f"Put {l_name} on the left and {r_name} on the right."
+    if ok_l:
+        return True, f"Put {l_name} on the left. ({msg_r})"
+    if ok_r:
+        return True, f"Put {r_name} on the right. ({msg_l})"
+    return False, f"{msg_l} {msg_r}"
