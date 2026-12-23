@@ -247,7 +247,7 @@ def test_live_tools_respect_mode_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
 
     show_names = {t.name for t in build_live_tools("show_me")}
-    assert show_names == {"draw_mark", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers"}
+    assert show_names == {"draw_mark", "draw_path", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers"}
 
     do_names = {t.name for t in build_live_tools("do_it")}
     assert {
@@ -703,3 +703,33 @@ def test_uia_timeout_helper():
     t0 = time.perf_counter()
     assert _readline_with_timeout(_SlowProc(), timeout_s=0.15) is None
     assert (time.perf_counter() - t0) < 0.6
+
+
+def test_draw_path_live_strokes():
+    from freefall.my_skydive.live_session import RealTimeLiveSession
+
+    drawn_ops = []
+    sess = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        on_draw=lambda ops: drawn_ops.extend(ops),
+        api_key="test",
+    )
+    res = sess._execute_tool_call("draw_path", {
+        "strokes": [
+            [[400, 300], [600, 300], [600, 500], [400, 500], [400, 300]],
+            [[450, 380], [450, 390]],
+            [[550, 380], [550, 390]],
+        ],
+        "color": "#34D399",
+        "width": 5,
+        "label": "Smiley",
+    })
+    assert res["ok"] is True
+    assert len(drawn_ops) == 1
+    assert drawn_ops[0].kind == "stroke"
+    assert drawn_ops[0].color == "#34D399"
+    assert drawn_ops[0].width == 5
+    assert len(drawn_ops[0].args) == 3

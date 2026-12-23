@@ -27,9 +27,11 @@ WS_EX_TOOLWINDOW = 0x00000080
 
 @dataclass(frozen=True)
 class DrawOp:
-    kind: str  # "arrow" | "circle" | "box" | "note" | "clear"
+    kind: str  # "arrow" | "circle" | "box" | "note" | "stroke" | "clear"
     args: tuple = ()
     text: str = ""
+    color: str = ""
+    width: int = 4
 
 
 _NUM = r"(-?\d+(?:\.\d+)?)"
@@ -127,10 +129,21 @@ class TeachOverlay:
             self.note_color = color
 
     def clear(self) -> None:
+        self._cancel_draw_anim()
         self.ops.clear()
         self.canvas.delete("all")
         self._cursor_item = None
         self.win.withdraw()
+
+    def _cancel_draw_anim(self) -> None:
+        job = getattr(self, "_draw_anim_job", None)
+        if job:
+            try:
+                self.win.after_cancel(job)
+            except Exception:
+                pass
+            self._draw_anim_job = None
+        self._draw_queue = []
 
     def _build_green_cursor(self) -> ImageTk.PhotoImage:
         """Render an 8x supersampled smooth rounded-lobe AI pointer matching the Skydive logo shape."""
@@ -273,6 +286,88 @@ class TeachOverlay:
         py = (max(0.0, min(1000.0, y)) / 1000.0) * max(1, self.screen_h - 1)
         return px, py
 
+    def draw_strokes_animated(
+        self,
+        strokes: Sequence[Sequence[tuple[float, float]]],
+        *,
+        color: str | None = None,
+        width: int = 4,
+        label: str = "",
+        normalized: bool = True,
+    ) -> int:
+        """Actually DRAW freehand strokes live segment-by-segment with the AI cursor tracing the pen tip."""
+        c = color if (color and color.startswith("#") and len(color) == 7) else self.note_color
+        w = max(2, min(14, int(width)))
+        segments: list[tuple[float, float, float, float]] = []
+        last_pt: tuple[float, float] | None = None
+        for stroke in strokes:
+            pts = [self._to_px(float(p[0]), float(p[1]), normalized) for p in stroke if len(p) >= 2]
+            if len(pts) == 1:
+                px, py = pts[0]
+                segments.append((px, py, px + 1.0, py + 1.0))
+                last_pt = (px, py)
+                continue
+            for i in range(len(pts) - 1):
+                x1, y1 = pts[i]
+                x2, y2 = pts[i + 1]
+                # Subdivide long straight lines so the pen motion looks genuinely hand-drawn
+                dist = math.hypot(x2 - x1, y2 - y1)
+                steps = max(1, min(18, int(dist / 22)))
+                for k in range(steps):
+                    t0 = k / steps
+                    t1 = (k + 1) / steps
+                    sx = x1 + (x2 - x1) * t0
+                    sy = y1 + (y2 - y1) * t0
+                    ex = x1 + (x2 - x1) * t1
+                    ey = y1 + (y2 - y1) * t1
+                    segments.append((sx, sy, ex, ey))
+                last_pt = (x2, y2)
+
+        if not segments:
+            return 0
+        self.win.deiconify()
+        self.win.lift()
+        self.ops.append(DrawOp(kind="stroke", args=(len(strokes),), text=label, color=c, width=w))
+
+        queue_list = getattr(self, "_draw_queue", [])
+        for seg in segments:
+            queue_list.append((seg, c, w))
+        self._draw_queue = queue_list
+
+        if label and last_pt is not None:
+            self._draw_label(last_pt[0] + 12, last_pt[1] + 12, label, c)
+
+        if getattr(self, "_draw_anim_job", None) is None:
+            self._step_draw_anim()
+        return len(segments)
+
+    def _step_draw_anim(self) -> None:
+        if not self.win.winfo_exists():
+            self._draw_anim_job = None
+            return
+        q = getattr(self, "_draw_queue", [])
+        if not q:
+            self._draw_anim_job = None
+            return
+        # Draw 2 tiny segments per tick (~60fps) for crisp fluid hand-drawn feel
+        for _ in range(min(2, len(q))):
+            (x1, y1, x2, y2), c, w = q.pop(0)
+            self.canvas.create_line(
+                x1, y1, x2, y2,
+                fill=c, width=w, capstyle="round", joinstyle="round", tags="live_draw",
+            )
+            if self._cursor_item is None:
+                self._cursor_item = self.canvas.create_image(
+                    x2 - 4, y2 - 4, anchor="nw", image=self._cursor_img, tags="agent_cursor"
+                )
+            else:
+                self.canvas.coords(self._cursor_item, x2 - 4, y2 - 4)
+                self.canvas.tag_raise(self._cursor_item)
+        if q:
+            self._draw_anim_job = self.win.after(14, self._step_draw_anim)
+        else:
+            self._draw_anim_job = None
+
     def apply(self, ops: Sequence[DrawOp], note_color: str | None = None, *, normalized: bool = True) -> int:
         if note_color:
             self.set_note_color(note_color)
@@ -283,16 +378,18 @@ class TeachOverlay:
                 continue
             self.win.deiconify()
             self.win.lift()
-            c = self.note_color
-            if op.kind == "arrow" and len(op.args) == 4:
+            c = op.color if (op.color and op.color.startswith("#") and len(op.color) == 7) else self.note_color
+            if op.kind == "stroke" and op.args:
+                self.draw_strokes_animated(op.args, color=c, width=op.width, label=op.text, normalized=normalized)
+                drawn += 1
+            elif op.kind == "arrow" and len(op.args) == 4:
                 x1, y1, x2, y2 = op.args
                 if normalized:
-                    # For point() which added +70/-70 around a target, clamp inside 0-1000
                     x1, y1 = self._to_px(x1, y1, True)
                     x2, y2 = self._to_px(x2, y2, True)
-                    # If target is near the very top edge, point up from below instead of off-screen
                     if y2 < 45 and y1 < y2:
                         y1 = min(self.screen_h - 20, y2 + 90)
+                self.draw_strokes_animated([[(x1, y1), (x2, y2)]], color=c, width=4, normalized=False)
                 self.canvas.create_line(x1, y1, x2, y2, fill=c, width=4, arrow=tk.LAST, arrowshape=(16, 20, 7))
                 if op.text:
                     label_y = y1 + 8 if y1 < 36 else y1 - 28
@@ -304,16 +401,20 @@ class TeachOverlay:
                 px, py = self._to_px(x, y, normalized)
                 pr = (r / 1000.0) * min(self.screen_w, self.screen_h) if normalized else r
                 pr = max(12.0, pr)
-                self.canvas.create_oval(px - pr, py - pr, px + pr, py + pr, outline=c, width=4)
-                self.ops.append(op)
+                # Animate circle as a smooth 36-point hand-drawn ring!
+                ring = [
+                    (px + pr * math.cos(2 * math.pi * i / 36), py + pr * math.sin(2 * math.pi * i / 36))
+                    for i in range(37)
+                ]
+                self.draw_strokes_animated([ring], color=c, width=4, label=op.text, normalized=False)
                 drawn += 1
             elif op.kind == "box" and len(op.args) == 4:
                 x, y, w, h = op.args
                 px, py = self._to_px(x, y, normalized)
                 pw = (w / 1000.0) * self.screen_w if normalized else w
                 ph = (h / 1000.0) * self.screen_h if normalized else h
-                self.canvas.create_rectangle(px, py, px + pw, py + ph, outline=c, width=4)
-                self.ops.append(op)
+                rect = [(px, py), (px + pw, py), (px + pw, py + ph), (px, py + ph), (px, py)]
+                self.draw_strokes_animated([rect], color=c, width=4, label=op.text, normalized=False)
                 drawn += 1
             elif op.kind == "note" and len(op.args) == 2 and op.text:
                 x, y = op.args

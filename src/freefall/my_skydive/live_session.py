@@ -113,7 +113,7 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
     draw_tools = [
         ToolSpec(
             name="draw_mark",
-            description="Draw a visual guide mark on the transparent screen overlay using 0-1000 coordinates.",
+            description="Draw an animated visual guide mark (arrow, circle, box, note) on the screen overlay using 0-1000 coordinates.",
             parameters={
                 "type": "object",
                 "properties": {
@@ -125,6 +125,34 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                     "label": {"type": "string", "description": "Short text label or note"},
                 },
                 "required": ["kind", "x", "y"],
+            },
+        ),
+        ToolSpec(
+            name="draw_path",
+            description=(
+                "ACTUALLY DRAW freehand pictures, sketches, smiley faces, hearts, stars, stick figures, diagrams, "
+                "or custom shapes live stroke-by-stroke with the AI cursor tracing each line! "
+                "Pass `strokes` as a list of polylines, where each polyline is a list of [x, y] points on the 0-1000 screen grid."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "strokes": {
+                        "type": "array",
+                        "description": "List of strokes. Each stroke is an array of [x, y] points (0-1000).",
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                            },
+                        },
+                    },
+                    "color": {"type": "string", "description": "Optional hex color like '#34D399' or '#FFD60A'"},
+                    "width": {"type": "integer", "description": "Line width 2-12 (default 4)"},
+                    "label": {"type": "string", "description": "Optional short label"},
+                },
+                "required": ["strokes"],
             },
         ),
         ToolSpec(
@@ -517,7 +545,7 @@ class RealTimeLiveSession:
             return {"ok": False, "error": "Stopped or paused by user."}
 
         # Hard code-level guard: Show-me mode can only draw, manage memories, or show/hide number labels.
-        _show_me_allowed = ("draw_mark", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers")
+        _show_me_allowed = ("draw_mark", "draw_path", "clear_marks", "remember_fact", "forget_fact", "show_numbers", "hide_numbers")
         if self.settings.mode == "show_me" and name not in _show_me_allowed:
             return {"ok": False, "error": "Blocked: Show me how mode is draw-only."}
 
@@ -556,6 +584,33 @@ class RealTimeLiveSession:
             if removed > 0 and self.on_memory_changed:
                 self.on_memory_changed()
             return {"ok": True, "result": f"Forgot {removed} matching memory item(s)."}
+
+        if name == "draw_path":
+            raw_strokes = args.get("strokes") or []
+            parsed: list[tuple[tuple[float, float], ...]] = []
+            for st in raw_strokes[:30]:
+                if not isinstance(st, list):
+                    continue
+                pts = []
+                for p in st[:120]:
+                    if isinstance(p, (list, tuple)) and len(p) >= 2:
+                        try:
+                            pts.append((float(p[0]), float(p[1])))
+                        except (TypeError, ValueError):
+                            continue
+                if pts:
+                    parsed.append(tuple(pts))
+            if not parsed:
+                return {"ok": False, "error": "No valid stroke points provided."}
+            color = str(args.get("color", "")).strip()
+            try:
+                width = max(2, min(12, int(args.get("width", 4))))
+            except (TypeError, ValueError):
+                width = 4
+            label = str(args.get("label", "")).strip()
+            if self.on_draw:
+                self.on_draw([DrawOp(kind="stroke", args=tuple(parsed), text=label, color=color, width=width)])
+            return {"ok": True, "result": f"Drawing {len(parsed)} animated stroke(s) live on screen."}
 
         if name == "draw_mark":
             kind = str(args.get("kind", "circle")).lower()
@@ -921,6 +976,9 @@ class RealTimeLiveSession:
                 "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
+                "When the user asks you to draw a picture (smiley face, heart, star, stick figure, house, diagram, etc.), "
+                "ALWAYS call draw_path with multiple clean [x, y] strokes so MySkydive actually draws it live stroke-by-stroke with the cursor! "
+                "Never pretend a single circle is a smiley face. "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "Use media_control for play/pause/next/previous track; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
                 "If a target button or icon is very small, dense, or you are unsure of its exact center, call show_numbers() or ASK the user instead of guessing blindly. "
