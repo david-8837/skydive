@@ -89,6 +89,38 @@ def is_browser_window_active() -> tuple[bool, str]:
     return is_browser_title(title), title
 
 
+def get_active_window_title() -> str:
+    """Return the current foreground window title (empty on non-Windows)."""
+    if sys.platform != "win32":
+        return ""
+    return get_window_title(int(ctypes.windll.user32.GetForegroundWindow() or 0))
+
+
+def focus_exact_window(target: str) -> tuple[bool, str]:
+    """Focus an already-open window matching `target` strictly (never touches unrelated apps)."""
+    if sys.platform != "win32":
+        return False, ""
+    q = (target or "").strip().lower()
+    if not q or len(q) < 2:
+        return False, ""
+    hwnd = _find_target_hwnd(q)
+    if not hwnd:
+        return False, ""
+    title = get_window_title(hwnd)
+    # Guard against partial/unrelated mismatches (e.g. 'youtube' must be inside title).
+    hints = _APP_WINDOW_HINTS.get(q, (q,))
+    tlow = (title or "").lower()
+    if not any(h in tlow for h in hints):
+        return False, ""
+    try:
+        user32 = ctypes.windll.user32
+        user32.ShowWindow(hwnd, SW_RESTORE)
+        user32.SetForegroundWindow(hwnd)
+        return True, title
+    except Exception:
+        return False, ""
+
+
 def get_window_rect(target: str) -> dict[str, int] | None:
     """Return {'left','top','width','height'} for a matching visible window, or None."""
     if sys.platform != "win32":

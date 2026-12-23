@@ -118,3 +118,70 @@ def find_desktop_shortcut(
         return d_path
     _s_score, s_path = _best_in_dirs(start_menu_dirs, recursive=True, bonus=0)
     return s_path
+
+
+_EXACT_BUILTIN_APPS: dict[str, str] = {
+    "notepad": "notepad.exe",
+    "calculator": "calc.exe",
+    "calc": "calc.exe",
+    "paint": "mspaint.exe",
+    "explorer": "explorer.exe",
+    "file explorer": "explorer.exe",
+    "files": "explorer.exe",
+    "settings": "ms-settings:",
+    "task manager": "taskmgr.exe",
+    "cmd": "cmd.exe",
+    "command prompt": "cmd.exe",
+    "terminal": "wt.exe",
+    "windows terminal": "wt.exe",
+    "powershell": "powershell.exe",
+    "snipping tool": "ms-screenclip:",
+}
+
+
+def find_exact_app_shortcut(
+    name: str,
+    *,
+    desktop_dirs: list | None = None,
+    start_menu_dirs: list | None = None,
+) -> str | None:
+    """Strict exact-only app lookup (never fuzzy-guesses a different app).
+
+    Matches exact shortcut names including copy suffixes like 'YouTube (1).lnk'
+    (score >= 98), or exact built-in Windows apps. Returns None if no exact match.
+    """
+    q = (name or "").strip().lower()
+    if not q or len(q) < 2:
+        return None
+    if desktop_dirs is None or start_menu_dirs is None:
+        d_dirs, s_dirs = get_desktop_and_start_menu_dirs()
+        desktop_dirs = d_dirs if desktop_dirs is None else desktop_dirs
+        start_menu_dirs = s_dirs if start_menu_dirs is None else start_menu_dirs
+
+    def _exact_in_dirs(dirs: list, *, recursive: bool) -> str | None:
+        best_path: str | None = None
+        best_score = 0
+        for raw_d in dirs:
+            d = Path(raw_d)
+            if not d.exists():
+                continue
+            try:
+                it = d.rglob("*") if recursive else d.iterdir()
+                for item in it:
+                    if not item.is_file() or item.suffix.lower() not in (".lnk", ".url"):
+                        continue
+                    sc = score_shortcut_match(item.stem, q)
+                    if sc >= 98 and sc > best_score:
+                        best_score = sc
+                        best_path = str(item)
+            except OSError:
+                continue
+        return best_path
+
+    hit = _exact_in_dirs(desktop_dirs, recursive=False)
+    if hit:
+        return hit
+    hit = _exact_in_dirs(start_menu_dirs, recursive=True)
+    if hit:
+        return hit
+    return _EXACT_BUILTIN_APPS.get(q)

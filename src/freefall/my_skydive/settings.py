@@ -92,7 +92,7 @@ class AppSettings:
     model: str = "gemini-3.1-flash-lite"
     model_speed: str = "Default"
     action_speed: str = "Balanced"
-    click_speed: str = "Safe"
+    click_speed: str = "Normal"
     sound_cues: bool = True
     custom_instructions: str = ""
     global_shortcut: str = "Ctrl+Space"
@@ -122,7 +122,7 @@ class AppSettings:
         if self.action_speed not in VALID_ACTION_SPEEDS:
             self.action_speed = "Balanced"
         if self.click_speed not in VALID_CLICK_SPEEDS:
-            self.click_speed = "Safe"
+            self.click_speed = "Normal"
         self.sound_cues = bool(self.sound_cues)
         if self.mode not in VALID_MODES:
             self.mode = "do_it"

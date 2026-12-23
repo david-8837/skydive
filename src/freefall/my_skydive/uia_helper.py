@@ -48,6 +48,7 @@ using System;
 using System.Runtime.InteropServices;
 public class SkydiveFg {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     public static void EnableDpiAwareness() {
@@ -163,14 +164,47 @@ while ($true) {
         $sh = [int]$req.screen_h
         $fg = [SkydiveFg]::GetForegroundWindow()
         if ($req.op -eq "list") {
-            $maxN = if ($req.max_items) { [int]$req.max_items } else { 36 }
+            $maxN = if ($req.max_items) { [int]$req.max_items } else { 42 }
             $list = @()
+            $seenGlobal = @{}
+            function Add-Unique($arr) {
+                foreach ($it in $arr) {
+                    $k = "$([math]::Round([double]$it.x / 18))_$([math]::Round([double]$it.y / 18))"
+                    if (-not $seenGlobal.ContainsKey($k)) {
+                        $seenGlobal[$k] = $true
+                        $script:list += $it
+                    }
+                }
+            }
+            # 1) Active foreground window controls
             if ($fg -ne [IntPtr]::Zero) {
                 try {
                     $fgEl = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
-                    $list = @(List-InteractiveElements $fgEl $sw $sh $maxN)
+                    $fgItems = @(List-InteractiveElements $fgEl $sw $sh $maxN)
+                    Add-Unique $fgItems
                 } catch {}
             }
+            # 2) Windows Taskbar (Start button, pinned/open apps) so it's always clickable
+            $tb = [SkydiveFg]::FindWindowW("Shell_TrayWnd", $null)
+            if ($tb -ne [IntPtr]::Zero -and $tb -ne $fg) {
+                try {
+                    $tbEl = [System.Windows.Automation.AutomationElement]::FromHandle($tb)
+                    $tbItems = @(List-InteractiveElements $tbEl $sw $sh 16)
+                    Add-Unique $tbItems
+                } catch {}
+            }
+            # 3) Desktop icons when Desktop is focused or active window has few controls
+            if ($list.Count -lt 8) {
+                $pm = [SkydiveFg]::FindWindowW("Progman", "Program Manager")
+                if ($pm -ne [IntPtr]::Zero -and $pm -ne $fg) {
+                    try {
+                        $pmEl = [System.Windows.Automation.AutomationElement]::FromHandle($pm)
+                        $pmItems = @(List-InteractiveElements $pmEl $sw $sh 24)
+                        Add-Unique $pmItems
+                    } catch {}
+                }
+            }
+            $list = @($list | Select-Object -First $maxN)
             $resp = @{ ok = $true; items = $list } | ConvertTo-Json -Depth 4 -Compress
         } else {
             $q = [string]$req.query
@@ -180,6 +214,24 @@ while ($true) {
                     $fgEl = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
                     $found = Find-BestElement $fgEl $q $sw $sh
                 } catch {}
+            }
+            if (-not $found) {
+                $tb = [SkydiveFg]::FindWindowW("Shell_TrayWnd", $null)
+                if ($tb -ne [IntPtr]::Zero) {
+                    try {
+                        $tbEl = [System.Windows.Automation.AutomationElement]::FromHandle($tb)
+                        $found = Find-BestElement $tbEl $q $sw $sh
+                    } catch {}
+                }
+            }
+            if (-not $found) {
+                $pm = [SkydiveFg]::FindWindowW("Progman", "Program Manager")
+                if ($pm -ne [IntPtr]::Zero) {
+                    try {
+                        $pmEl = [System.Windows.Automation.AutomationElement]::FromHandle($pm)
+                        $found = Find-BestElement $pmEl $q $sw $sh
+                    } catch {}
+                }
             }
             if ($found) {
                 $nx = [math]::Max(0, [math]::Min(1000, ($found.cx / [math]::Max(1, $sw)) * 1000.0))

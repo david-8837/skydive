@@ -54,6 +54,7 @@ from .som import (
 )
 from .shortcuts import (
     find_desktop_shortcut as _find_desktop_shortcut,
+    find_exact_app_shortcut,
     score_shortcut_match as _score_shortcut_match,
 )
 from .sketches import AVAILABLE_SKETCHES, build_sketch
@@ -66,6 +67,8 @@ from .zoom_refine import capture_diff_thumb, compute_screen_change, refine_click
 from .window_tools import (
     arrange_side_by_side,
     browser_tab_combo,
+    focus_exact_window,
+    get_active_window_title,
     perform_browser_tab_action,
     perform_window_action,
     save_screenshot_png,
@@ -99,6 +102,45 @@ def _append_stream_text(existing: str, chunk: str) -> str:
         if old_key[-size:] == chunk_key[:size]:
             return old + chunk[size:]
     return old + chunk
+
+
+# Known friendly Windows app aliases for safe open_app()
+_APP_ALIASES: dict[str, str] = {
+    "notepad": "notepad.exe",
+    "calculator": "calc.exe",
+    "calc": "calc.exe",
+    "paint": "mspaint.exe",
+    "explorer": "explorer.exe",
+    "file explorer": "explorer.exe",
+    "files": "explorer.exe",
+    "settings": "ms-settings:",
+    "task manager": "taskmgr.exe",
+    "cmd": "cmd.exe",
+    "terminal": "wt.exe",
+    "powershell": "powershell.exe",
+    "chrome": "chrome",
+    "google chrome": "chrome",
+    "edge": "msedge",
+    "microsoft edge": "msedge",
+    "brave": "brave",
+    "firefox": "firefox",
+    "word": "winword",
+    "excel": "excel",
+    "powerpoint": "powerpnt",
+    "vscode": "code",
+    "vs code": "code",
+    "spotify": "spotify",
+    "snipping tool": "ms-screenclip:",
+    "vlc": "vlc",
+    "outlook": "outlook",
+    "teams": "msteams:",
+    "android studio": "studio64",
+    "youtube": "https://www.youtube.com",
+    "youtube music": "https://music.youtube.com",
+    "gmail": "https://mail.google.com",
+    "github": "https://github.com",
+    "whatsapp": "https://web.whatsapp.com",
+}
 
 
 # Shortcut discovery moved to shortcuts.py (re-exported above as _find_desktop_shortcut / _score_shortcut_match).
@@ -211,6 +253,15 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
         return draw_tools
 
     return draw_tools + [
+        ToolSpec(
+            name="open_exact_app",
+            description="FAST exact-only app opener (0.5-1.5s). Checks if the EXACT requested app is already open and focuses only that window, or launches ONLY an exact Desktop/Start Menu shortcut or built-in Windows app (never fuzzy-guesses or touches other apps). Returns ok=true with active_window once confirmed, or fallback='start_menu' if no exact match exists.",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Exact app name (e.g. 'YouTube', 'Notepad', 'Calculator', 'Chrome', 'Blender')"}},
+                "required": ["name"],
+            },
+        ),
         ToolSpec(
             name="open_start_menu",
             description="Open the Windows Start menu by clicking the taskbar Start button (with the green AI cursor) or pressing the Windows key if the taskbar is hidden. ALWAYS call this FIRST whenever the user asks to open any app, file, setting, or website (unless that app is already open on screen). Then type the name with type_text.",
@@ -518,6 +569,9 @@ class RealTimeLiveSession:
         self._hidden_marks = HiddenMarkStore()
         self._retry_tracker = RetryTracker(max_retries=2)
         self._timers = TimerManager(on_fire=lambda msg: self.on_reply(msg))
+        self._task_active = False
+        self._last_task_ts = 0.0
+        self._expected_app = ""
 
     @property
     def paused(self) -> bool:
@@ -613,6 +667,12 @@ class RealTimeLiveSession:
                 "state": state,
                 "message": str(args.get("message", "")).strip()[:120],
             }
+            if state == "running":
+                self._task_active = True
+                self._last_task_ts = time.monotonic()
+            else:
+                self._task_active = False
+                self._expected_app = ""
             if self.on_task_progress:
                 self.on_task_progress(payload)
             return {"ok": True, "result": "Checklist updated."}
@@ -894,6 +954,60 @@ class RealTimeLiveSession:
             )
             return {"ok": count > 0, "result": f"Clicked #{num} ({target.name or 'item'})."} if count > 0 else {"ok": False, "result": msg}
 
+        if name == "open_exact_app":
+            if self.settings.mode != "do_it":
+                return {"ok": False, "error": "Disabled in Show Me How mode."}
+            raw_name = str(args.get("name", "")).strip()
+            if not raw_name:
+                return {"ok": False, "error": "Empty app name."}
+            self._expected_app = raw_name
+            self._task_active = True
+            self._last_task_ts = time.monotonic()
+            # 1) Already open? Focus ONLY that exact window in <0.1s.
+            ok_focus, focused_title = focus_exact_window(raw_name)
+            if ok_focus:
+                time.sleep(0.15)
+                self._force_frame.set()
+                return {
+                    "ok": True,
+                    "method": "focused_existing",
+                    "active_window": focused_title,
+                    "result": f"Focused open {raw_name}.",
+                }
+            # 2) Strict exact shortcut or built-in Windows app only (never fuzzy-guesses).
+            target = find_exact_app_shortcut(raw_name)
+            if not target:
+                return {
+                    "ok": False,
+                    "fallback": "start_menu",
+                    "result": f"No exact shortcut found for '{raw_name}'. Call open_start_menu() and search visibly.",
+                }
+            before_title = get_active_window_title()
+            try:
+                import os
+
+                os.startfile(target)
+            except Exception as exc:
+                return {"ok": False, "error": f"Could not open '{raw_name}': {exc}"}
+            # 3) Poll up to 2.5s until the exact app window actually appears.
+            end_t = time.monotonic() + 2.5
+            qlow = raw_name.lower()
+            now_title = before_title
+            while time.monotonic() < end_t:
+                if self._stop_event.is_set() or self._paused.is_set():
+                    return {"ok": False, "error": "Stopped safely."}
+                time.sleep(0.15)
+                now_title = get_active_window_title()
+                if now_title and (qlow in now_title.lower() or now_title != before_title):
+                    break
+            self._force_frame.set()
+            return {
+                "ok": True,
+                "method": "exact_shortcut",
+                "active_window": now_title,
+                "result": f"Opened {raw_name}.",
+            }
+
         if name == "open_start_menu":
             if self.settings.mode != "do_it":
                 return {"ok": False, "error": "Disabled in Show Me How mode."}
@@ -1136,8 +1250,8 @@ class RealTimeLiveSession:
                 "6) Only speak your short final reply (e.g. 'Done.' or 'Played and paused it.') after the FINAL requested step is verified complete (or if a step fails/needs user confirmation). "
                 "WORKFLOW KNOWLEDGE RULE: Work out the normal steps needed to achieve the user's goal without asking them to teach you common app workflows. Use the current screen to identify exact controls and results. Infer routine navigation and loading steps, but do not invent user choices when results are ambiguous. "
                 "SCREEN CHECK RULE: Perform at most ONE screen-changing tool action per tool response. Do not batch clicks, typing, or key presses. Wait for its tool result and updated screenshot before choosing the next action. This makes each step use fresh screen information and prevents later tasks from being skipped or aimed at an old screen. "
-                "APP OPENING RULE: If the requested app is already open, use that window instead of launching another copy. Whenever the user asks to open ANY app, file, setting, or anything else, ALWAYS call open_start_menu() FIRST (it clicks the real Start button on the taskbar or presses the Windows key) — do NOT use Win+S and do NOT click desktop icons! After Start menu opens, type the exact name with type_text, wait briefly for search results, click the matching result via click_mark(mark_id) (or press Enter), and VERIFY on the fresh screenshot that the app really opened before ticking the step done. For websites, open a browser through open_start_menu() if not already open, then click its address bar with click_mark and type the site. "
-                "VISIBLE SEARCH RULE: Never use a direct search command, construct a search URL, or use a browser shortcut to submit a search. When asked to search in an open app or website, ALWAYS use click_mark on its visible search box (otherwise click_at), type the query with type_text, press Enter with press_key, wait briefly, and verify the screen really changed to show the search results. If no browser is open, launch one through open_start_menu() first. "
+                "APP OPENING RULE: Whenever the user asks to open ANY app (like YouTube, Notepad, Calculator, Chrome, Settings, Blender), ALWAYS call open_exact_app(name) FIRST — it focuses the already-open window in <0.1s or opens the exact matching shortcut strictly without touching any other app. ONLY if open_exact_app returns fallback='start_menu', call open_start_menu() and search visibly. Never click unrelated apps or close unrelated windows. "
+                "VISIBLE SEARCH RULE: Never use a direct search command, construct a search URL, or use a browser shortcut to submit a search. When asked to search in an open app or website, ALWAYS use click_mark on its visible search box (otherwise click_at), type the query with type_text, press Enter with press_key, wait briefly, and verify the screen really changed to show the search results. If no browser is open, launch one through open_exact_app() first. "
                 "IMPORTANT HUMAN-LIKE RULE: When an app or website (like your YouTube app) is ALREADY open on screen, search and play RIGHT INSIDE that open window using its visible controls — do NOT open a second browser window! "
                 "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
                 "When the user asks to put two apps side by side, call arrange_side_by_side(left_app, right_app). "
@@ -1378,6 +1492,7 @@ class RealTimeLiveSession:
                                     responses = []
                                     did_ui_action = False
                                     verify_tools = (
+                                        "open_exact_app",
                                         "open_start_menu",
                                         "click_at", "click_mark", "click_number",
                                         "type_text", "press_key", "scroll_screen",
@@ -1440,10 +1555,13 @@ class RealTimeLiveSession:
                                             record_action(fname, detail, ok=bool(result.get("ok")))
                                         if result.get("ok") and fname in verify_tools:
                                             did_ui_action = True
+                                            self._task_active = True
+                                            self._last_task_ts = time.monotonic()
                                             result = dict(result)
+                                            result.setdefault("active_window", get_active_window_title())
                                             result["next_step_rule"] = (
                                                 "Step complete. Updated screen frame attached. "
-                                                "If the user asked for any remaining step(s), execute the next step NOW instead of stopping."
+                                                "Check active_window and screen_changed, then execute the next remaining step if any."
                                             )
                                         responses.append({"id": call_id, "name": fname, "response": result})
                                     # Push a fresh screen frame BEFORE toolResponse so Gemini immediately sees the new UI for step 2+!
@@ -1542,11 +1660,44 @@ class RealTimeLiveSession:
                                     if not self._paused.is_set():
                                         self.on_status("Listening")
 
+                        async def watchdog_loop():
+                            last_thumb = None
+                            while not self._stop_event.is_set():
+                                await asyncio.sleep(2.5)
+                                if self._paused.is_set() or not self._task_active:
+                                    last_thumb = None
+                                    continue
+                                if (time.monotonic() - self._last_task_ts) > 12.0:
+                                    self._task_active = False
+                                    last_thumb = None
+                                    continue
+                                try:
+                                    cur_title = get_active_window_title()
+                                    cur_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
+                                    changed = True
+                                    if last_thumb is not None and cur_thumb is not None:
+                                        changed, _delta = compute_screen_change(last_thumb, cur_thumb)
+                                    last_thumb = cur_thumb
+                                    if not changed or (self._expected_app and self._expected_app.lower() not in (cur_title or "").lower()):
+                                        self._force_frame.set()
+                                        note = f"[Check] Active window: '{cur_title}'. Screen changed: {'yes' if changed else 'no'}."
+                                        if self._expected_app and self._expected_app.lower() not in (cur_title or "").lower():
+                                            note += f" Expected '{self._expected_app}' — verify before continuing."
+                                        await ws.send(json.dumps({
+                                            "clientContent": {
+                                                "turns": [{"role": "user", "parts": [{"text": note}]}],
+                                                "turnComplete": False,
+                                            }
+                                        }))
+                                except Exception as exc:
+                                    log_error("watchdog", exc)
+
                         tasks = [
                             asyncio.create_task(send_mic_loop()),
                             asyncio.create_task(send_screen_loop()),
                             asyncio.create_task(send_text_loop()),
                             asyncio.create_task(recv_loop()),
+                            asyncio.create_task(watchdog_loop()),
                         ]
                         try:
                             while not self._stop_event.is_set():

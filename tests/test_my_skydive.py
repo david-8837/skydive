@@ -700,7 +700,7 @@ def test_click_speed_sound_cues_and_smart_media_pause(monkeypatch):
     assert s.click_preview_s() == 0.15
     assert AppSettings(click_speed="Normal").click_preview_s() == 0.4
     assert AppSettings(click_speed="Safe").click_preview_s() == 0.7
-    assert AppSettings(click_speed="invalid").normalized().click_speed == "Safe"
+    assert AppSettings(click_speed="invalid").normalized().click_speed == "Normal"
     play_cue("start", enabled=False)  # must be safe silent no-op
 
     taps = []
@@ -715,6 +715,39 @@ def test_click_speed_sound_cues_and_smart_media_pause(monkeypatch):
 
     ok3, msg3 = system_controls.media_control("pause")
     assert ok3 is True and "Paused" in msg3 and len(taps) == 1
+
+
+def test_open_exact_app_strict_matching_and_fallback(monkeypatch, tmp_path):
+    from freefall.my_skydive import live_session
+    from freefall.my_skydive.shortcuts import find_exact_app_shortcut
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    (desktop / "YouTube (1).lnk").write_bytes(b"lnk")
+    (desktop / "YouTube Music.lnk").write_bytes(b"lnk")
+
+    assert find_exact_app_shortcut("youtube", desktop_dirs=[desktop], start_menu_dirs=[]) == str(desktop / "YouTube (1).lnk")
+    # Never fuzzy-match an unrelated or longer app name!
+    assert find_exact_app_shortcut("you", desktop_dirs=[desktop], start_menu_dirs=[]) is None
+    assert find_exact_app_shortcut("totally-fake-app-xyz", desktop_dirs=[desktop], start_menu_dirs=[]) is None
+
+    # Already-open window focuses immediately without touching shortcuts.
+    monkeypatch.setattr(live_session, "focus_exact_window", lambda name: (True, "YouTube") if name == "YouTube" else (False, ""))
+    monkeypatch.setattr(live_session, "find_exact_app_shortcut", lambda _n: None)
+    monkeypatch.setattr(live_session.time, "sleep", lambda _s: None)
+    sess = live_session.RealTimeLiveSession(
+        AppSettings(mode="do_it"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    ok_res = sess._execute_tool_call("open_exact_app", {"name": "YouTube"})
+    assert ok_res["ok"] is True and ok_res["method"] == "focused_existing" and ok_res["active_window"] == "YouTube"
+
+    miss_res = sess._execute_tool_call("open_exact_app", {"name": "UnknownApp123"})
+    assert miss_res["ok"] is False and miss_res["fallback"] == "start_menu"
+    assert AppSettings().click_speed == "Normal"
 
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
