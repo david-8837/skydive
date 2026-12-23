@@ -56,14 +56,31 @@ class RunResult:
     mode_used: str = "screenshot"
 
 
-def capture_screen_jpeg(max_width: int = 1280, quality: int = 75) -> tuple[Frame, float]:
-    """Capture the primary screen via mss and JPEG-encode it. Returns (Frame, elapsed_ms)."""
+def capture_screen_jpeg(
+    max_width: int = 1280,
+    quality: int = 75,
+    *,
+    private_app: str = "",
+) -> tuple[Frame, float]:
+    """Capture the active monitor (or ONLY the matching `private_app` window) and JPEG-encode it.
+
+    Privacy guarantee: when `private_app` is set and no matching window is found,
+    raises RuntimeError instead of falling back to the full screen.
+    """
     import mss
     from PIL import Image
+    from .window_tools import get_active_monitor_rect, get_window_rect
 
     t0 = time.perf_counter()
+    target_app = (private_app or "").strip()
+    region: dict[str, int] | None = None
+    if target_app:
+        region = get_window_rect(target_app)
+        if region is None:
+            raise RuntimeError(f"Private app '{target_app}' is not open or visible — refusing full-screen capture.")
+
     with mss.mss() as sct:
-        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        mon = region or get_active_monitor_rect() or (sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0])
         raw = sct.grab(mon)
         img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
         orig_w, orig_h = img.size

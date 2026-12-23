@@ -59,8 +59,95 @@ def build_search_url(site: str, query: str, *, channel: bool = False) -> str | N
     return None
 
 
+_BROWSER_HINTS = ("chrome", "edge", "brave", "firefox", "opera", "vivaldi", "arc")
+
+
+def get_window_title(hwnd: int) -> str:
+    """Return the visible window title for an HWND (empty string on failure)."""
+    if sys.platform != "win32" or not hwnd:
+        return ""
+    user32 = ctypes.windll.user32
+    length = user32.GetWindowTextLengthW(hwnd)
+    if length <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buf, length + 1)
+    return buf.value.strip()
+
+
+def is_browser_title(title: str) -> bool:
+    low = (title or "").strip().lower()
+    return any(b in low for b in _BROWSER_HINTS)
+
+
+def is_browser_window_active() -> tuple[bool, str]:
+    """Return (is_browser, title) for the current foreground window."""
+    if sys.platform != "win32":
+        return True, ""
+    hwnd = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+    title = get_window_title(hwnd)
+    return is_browser_title(title), title
+
+
+def get_window_rect(target: str) -> dict[str, int] | None:
+    """Return {'left','top','width','height'} for a matching visible window, or None."""
+    if sys.platform != "win32":
+        return None
+    hwnd = _find_target_hwnd(target)
+    if not hwnd:
+        return None
+
+    class _RECT(ctypes.Structure):
+        _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+    r = _RECT()
+    if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return None
+    w = int(r.right - r.left)
+    h = int(r.bottom - r.top)
+    if w <= 20 or h <= 20:
+        return None
+    return {"left": int(r.left), "top": int(r.top), "width": w, "height": h}
+
+
+def get_active_monitor_rect() -> dict[str, int] | None:
+    """Return the monitor rect containing the foreground window (multi-monitor safe)."""
+    if sys.platform != "win32":
+        return None
+    user32 = ctypes.windll.user32
+    hwnd = int(user32.GetForegroundWindow() or 0)
+    if not hwnd:
+        return None
+
+    class _RECT(ctypes.Structure):
+        _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_ulong),
+            ("rcMonitor", _RECT),
+            ("rcWork", _RECT),
+            ("dwFlags", ctypes.c_ulong),
+        ]
+
+    # MONITOR_DEFAULTTONEAREST = 2
+    hmon = user32.MonitorFromWindow(hwnd, 2)
+    if not hmon:
+        return None
+    info = _MONITORINFO()
+    info.cbSize = ctypes.sizeof(_MONITORINFO)
+    if not user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+        return None
+    rc = info.rcMonitor
+    w = int(rc.right - rc.left)
+    h = int(rc.bottom - rc.top)
+    if w <= 0 or h <= 0:
+        return None
+    return {"left": int(rc.left), "top": int(rc.top), "width": w, "height": h}
+
+
 def save_screenshot_png(output_dir: Path | None = None) -> tuple[bool, str]:
-    """Save a full-screen PNG screenshot into Pictures\\MySkydive."""
+    """Save a PNG screenshot of the active monitor into Pictures\\MySkydive."""
     try:
         import mss
         from PIL import Image
@@ -70,7 +157,7 @@ def save_screenshot_png(output_dir: Path | None = None) -> tuple[bool, str]:
         stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
         out_path = folder / f"MySkydive_{stamp}.png"
         with mss.mss() as sct:
-            mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            mon = get_active_monitor_rect() or (sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0])
             raw = sct.grab(mon)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             img.save(out_path, format="PNG")
@@ -184,11 +271,16 @@ def browser_tab_combo(action: str) -> tuple[str, str] | None:
     return _BROWSER_TAB_COMBOS.get(act)
 
 
-def perform_browser_tab_action(action: str) -> tuple[bool, str]:
-    """Send a browser tab shortcut to the active window."""
+def perform_browser_tab_action(action: str, *, require_browser: bool = True) -> tuple[bool, str]:
+    """Send a browser tab shortcut only when a browser window is active (safe default)."""
     mapped = browser_tab_combo(action)
     if mapped is None:
         return False, f"Unknown browser tab action: {action}"
+    if require_browser:
+        is_browser, title = is_browser_window_active()
+        if not is_browser:
+            hint = f" ('{title}' is active)" if title else ""
+            return False, f"Please focus a browser window first{hint}."
     combo, reply = mapped
     from .executor import _win32_press_combo
     _win32_press_combo(combo)

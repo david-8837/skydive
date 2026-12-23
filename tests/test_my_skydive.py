@@ -149,7 +149,8 @@ def test_custom_instructions_and_gemini_fake_reply():
     assert any("Save exports to Reports folder." in m.content for m in fake.seen_messages)
 
     # Verify Fastest sets lowest-latency thinking config on GeminiProvider
-    gp = build_provider(s)
+    s_shot = AppSettings(provider="gemini", model="gemini-3.1-flash-lite", model_speed="Fastest", stream_mode="screenshot")
+    gp = build_provider(s_shot)
     assert gp.thinking == {"thinkingLevel": "minimal"}
 
 
@@ -252,7 +253,7 @@ def test_live_tools_respect_mode_and_safety():
     assert {
         "open_app", "click_at", "type_text", "press_key", "scroll_screen",
         "draw_mark", "clear_marks", "show_numbers", "hide_numbers",
-        "click_number", "browser_tab", "arrange_side_by_side",
+        "click_number", "browser_tab", "arrange_side_by_side", "run_routine",
     }.issubset(do_names)
 
     # Hard code-level block: show_me mode refuses open_app / click_at / type_text
@@ -429,3 +430,69 @@ def test_browser_tabs_smart_paste_double_space_and_hinglish(tmp_path):
     assert loaded.mic_device == "USB Mic"
     assert loaded.wake_word_enabled is True
     assert loaded.double_space_wake is True
+
+
+def test_privacy_browser_check_mic_cleanup_logger_and_routines(tmp_path):
+    from freefall.my_skydive.live_session import RealTimeLiveSession
+    from freefall.my_skydive.logger import log_error
+    from freefall.my_skydive.routines import add_routine, find_routine, load_routines, remove_routine
+    from freefall.my_skydive.runner import capture_screen_jpeg
+    from freefall.my_skydive.voice import clean_device_name, filter_and_dedupe_devices
+    from freefall.my_skydive.window_tools import is_browser_title
+
+    # Default stream mode is now 'live' to match Start My Skydive
+    assert AppSettings().stream_mode == "live"
+
+    # Privacy guarantee: private_app that isn't open MUST refuse full-screen capture
+    try:
+        capture_screen_jpeg(private_app="__definitely_nonexistent_app_12345__")
+        assert False, "Expected RuntimeError when private_app window is missing"
+    except RuntimeError as exc:
+        assert "refusing full-screen" in str(exc).lower()
+
+    # Browser tab title detection
+    assert is_browser_title("YouTube - Google Chrome") is True
+    assert is_browser_title("Untitled - Notepad") is False
+    assert is_browser_title("Docs - Microsoft Edge") is True
+
+    # Mic cleanup & dedupe
+    raw_mics = [
+        (0, "Microsoft Sound Mapper - Input"),
+        (1, "Microphone Array (Realtek(R) Au"),
+        (6, "Microphone Array (Realtek(R) Audio)"),
+        (17, "PC Speaker (Realtek HD Audio output)"),
+        (18, "Stereo Mix (Realtek HD Audio Stereo input)"),
+        (24, "Headset (@System32\\drivers\\bthhfenum.sys,#2;%1 Hands-Free%0\r\n;(TWS))"),
+    ]
+    cleaned = filter_and_dedupe_devices(raw_mics)
+    names = [n for _i, n in cleaned]
+    assert "Microphone Array (Realtek(R) Audio)" in names
+    assert "Microphone Array (Realtek(R) Au" not in names
+    assert not any("sound mapper" in n.lower() or "pc speaker" in n.lower() or "stereo mix" in n.lower() for n in names)
+    assert "\r" not in clean_device_name(raw_mics[-1][1])
+
+    # Logger scrubs API keys before writing to disk
+    lp = tmp_path / "test.log"
+    fake_tok = "AQ." + "TESTDUMMYKEY1234567890"
+    log_error("unit_test", f"failed with key {fake_tok}", path=lp)
+    content = lp.read_text(encoding="utf-8")
+    assert fake_tok not in content
+    assert "[REDACTED_KEY]" in content
+
+    # Quick routines CRUD + show_me guard
+    rp = tmp_path / "routines.json"
+    ok, _msg = add_routine("Coding mode", ["vscode", "chrome"], side_by_side=True, path=rp)
+    assert ok is True
+    assert find_routine("coding", path=rp).apps == ["vscode", "chrome"]
+    assert remove_routine("Coding mode", path=rp) is True
+    assert find_routine("coding", path=rp) is None
+    assert len(load_routines(rp)) == 2  # defaults preserved
+
+    sess = RealTimeLiveSession(
+        AppSettings(mode="show_me"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    assert sess._execute_tool_call("run_routine", {"name": "Study mode"})["ok"] is False

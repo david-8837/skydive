@@ -15,9 +15,11 @@ from .hotkeys import GlobalHotkeyListener
 from .icons import make_card_icon, make_sidebar_badge
 from .island import DynamicIsland
 from .live_session import RealTimeLiveSession
+from .logger import default_log_path, log_error
 from .memory import add_memory, load_memories, remove_memory
 from .overlay import TeachOverlay
-from .runner import requires_confirmation
+from .routines import add_routine, load_routines, remove_routine
+from .runner import requires_confirmation, run_request
 from .settings import (
     DEFAULT_MODELS,
     VALID_PROVIDERS,
@@ -915,6 +917,50 @@ class MySkydiveApp:
             fg=GREEN, bg=CARD_BG, font=("Segoe UI", 9, "bold"), anchor="w", justify="left", wraplength=540
         ).pack(fill="x")
 
+        # --- Quick Routines (1-phrase multi-app workflows) ---
+        rbox = self._group_box("Quick routines (1-phrase workflows)")
+        r_add = tk.Frame(rbox, bg=CARD_BG)
+        r_add.pack(fill="x", pady=(0, 8))
+        self._rt_name_var = tk.StringVar()
+        self._rt_apps_var = tk.StringVar()
+        self._rounded_entry(r_add, self._rt_name_var, width=140).pack(side="left", padx=(0, 6))
+        self._rounded_entry(r_add, self._rt_apps_var, width=210).pack(side="left", padx=(0, 6))
+
+        def _add_rt():
+            apps = [a.strip() for a in self._rt_apps_var.get().split(",") if a.strip()]
+            ok, msg = add_routine(self._rt_name_var.get(), apps, side_by_side=len(apps) >= 2)
+            self.status_var.set(msg)
+            if ok:
+                self._rt_name_var.set("")
+                self._rt_apps_var.set("")
+                self._refresh_routines_list()
+
+        self._rounded_button(r_add, "+ Save", _add_rt, fill=BLUE, outline=None, fg="#FFFFFF", width=78, height=32).pack(side="right")
+        tk.Label(
+            rbox, text="Left box: routine name (e.g. Coding mode)  •  Right box: apps (e.g. vscode, chrome)",
+            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w",
+        ).pack(fill="x", pady=(0, 6))
+        self._rt_list_frame = tk.Frame(rbox, bg=CARD_BG)
+        self._rt_list_frame.pack(fill="x")
+        self._refresh_routines_list()
+
+    def _refresh_routines_list(self) -> None:
+        if not hasattr(self, "_rt_list_frame") or not self._rt_list_frame.winfo_exists():
+            return
+        for child in self._rt_list_frame.winfo_children():
+            child.destroy()
+        for r in load_routines():
+            row = tk.Frame(self._rt_list_frame, bg=INPUT_BG, padx=10, pady=5)
+            row.pack(fill="x", pady=2)
+            tk.Label(row, text=r.name, fg=FG, bg=INPUT_BG, font=("Segoe UI", 9, "bold"), anchor="w").pack(side="left")
+            detail = " + ".join(r.apps) + ("  (side by side)" if r.side_by_side and len(r.apps) >= 2 else "")
+            tk.Label(row, text=detail, fg=FG_MUTED, bg=INPUT_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
+            tk.Button(
+                row, text="×", command=lambda n=r.name: (remove_routine(n), self._refresh_routines_list()),
+                bg=INPUT_BG, fg=FG_MUTED, activebackground="#FF453A", activeforeground="#FFFFFF",
+                relief="flat", padx=7, pady=0, font=("Segoe UI", 10, "bold"), cursor="hand2"
+            ).pack(side="right")
+
     def _render_privacy(self) -> None:
         self._section_title("Privacy & Keys", "Your API keys stay outside the project folder and are never logged.")
 
@@ -999,6 +1045,26 @@ class MySkydiveApp:
             font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
         ).pack(fill="x")
 
+        dbox = self._group_box("Diagnostics")
+        tk.Label(
+            dbox,
+            text=f"Errors are saved locally (keys scrubbed) to:\n{default_log_path()}",
+            fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
+        ).pack(fill="x", pady=(0, 8))
+        self._rounded_button(dbox, "View Log", self._open_log_file, width=106, height=32).pack(anchor="w")
+
+    def _open_log_file(self) -> None:
+        import os
+
+        p = default_log_path()
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if not p.exists():
+                p.write_text("MySkydive log — no errors recorded yet.\n", encoding="utf-8")
+            os.startfile(str(p))
+        except Exception as exc:
+            self.status_var.set(f"Could not open log: {str(exc)[:40]}")
+
     # --- Actions ---
     def _pick_color(self) -> None:
         chosen = colorchooser.askcolor(color=self.color_var.get(), parent=self.root)
@@ -1037,6 +1103,7 @@ class MySkydiveApp:
             )
             self._mic_test_stream.start()
             self._mic_test_running = True
+            self._set_mic_test_btn_label("Stop Test")
             self._mic_status_lbl.configure(text="Speak now… (offline)")
 
             def _pump():
@@ -1058,10 +1125,20 @@ class MySkydiveApp:
 
             _pump()
         except Exception as exc:
+            log_error("mic_test", exc)
             self._mic_status_lbl.configure(text=f"Mic error: {str(exc)[:40]}")
+
+    def _set_mic_test_btn_label(self, label: str) -> None:
+        try:
+            for iid in self._mic_test_btn.find_all():
+                if self._mic_test_btn.type(iid) == "text":
+                    self._mic_test_btn.itemconfigure(iid, text=label)
+        except Exception:
+            pass
 
     def _stop_mic_test(self) -> None:
         self._mic_test_running = False
+        self._set_mic_test_btn_label("Test Mic")
         st = self._mic_test_stream
         self._mic_test_stream = None
         if st is not None:
@@ -1271,6 +1348,12 @@ class MySkydiveApp:
             ev.wait(timeout=120.0)
             return ans[0]
 
+        if self.settings.stream_mode == "screenshot":
+            self._live = None
+            self.island.set_status("Ready")
+            self.island.show_reply("Screenshot mode ready — press Ctrl+Space to type a command.", auto_hide_ms=4500)
+            return
+
         self._live = RealTimeLiveSession(
             self.settings,
             on_status=lambda s: self.root.after(0, lambda st=s: self.island.set_status(st)),
@@ -1303,8 +1386,51 @@ class MySkydiveApp:
                 return
         if self._live and self._live.running:
             self._live.send_text(text)
-        else:
-            self.island.show_reply("Not connected — tap ⚙ and press Start.", auto_hide_ms=4000)
+            return
+
+        if self._active and self.settings.stream_mode == "screenshot":
+            import threading
+
+            self.island.set_status("Thinking")
+            sw = self.root.winfo_screenwidth()
+            sh = self.root.winfo_screenheight()
+
+            def _ask_confirm(prompt_text: str) -> bool:
+                ev = threading.Event()
+                ans = [False]
+                def _show():
+                    try:
+                        ans[0] = self._show_confirm_dialog("Confirm Action", prompt_text, allow_text="Allow", cancel_text="Cancel")
+                    finally:
+                        ev.set()
+                self.root.after(0, _show)
+                ev.wait(timeout=120.0)
+                return ans[0]
+
+            def _worker():
+                try:
+                    res = run_request(
+                        text,
+                        self.settings,
+                        screen_size=(sw, sh),
+                        is_stopped=lambda: not self._active,
+                        on_cursor=lambda cx, cy, kind: self.root.after(0, lambda x=cx, y=cy, k=kind: self.overlay.show_cursor(x, y, k)),
+                        confirm_fn=_ask_confirm,
+                    )
+                    if res.draw_ops:
+                        self.root.after(0, lambda o=res.draw_ops: self.overlay.apply(o, note_color=self.settings.note_text_color, normalized=True))
+                    if res.ok:
+                        self.root.after(0, lambda r=res.reply: (self.island.set_status("Ready"), self.island.show_reply(r or "Done.")))
+                    else:
+                        self.root.after(0, lambda e=res.error: (self.island.set_status("Error"), self.island.show_reply(e or "Request failed.")))
+                except Exception as exc:
+                    log_error("screenshot_mode", exc)
+                    self.root.after(0, lambda e=str(exc)[:120]: (self.island.set_status("Error"), self.island.show_reply(e)))
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return
+
+        self.island.show_reply("Not connected — tap ⚙ and press Start.", auto_hide_ms=4000)
 
     def stop_session(self) -> None:
         self._active = False

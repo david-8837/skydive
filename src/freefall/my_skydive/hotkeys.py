@@ -179,14 +179,22 @@ class GlobalHotkeyListener:
                         except Exception:
                             pass
                 esc_was_down = esc_down
-                # Optional double-Space wake gesture (never alters typing)
+                # Optional double-Space wake gesture (ignores normal letter/number typing bursts)
                 if self.double_space_enabled and self.on_double_space is not None:
                     mod_down = any(
                         bool(user32.GetAsyncKeyState(vk) & 0x8000)
                         for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C)
                     )
+                    typing_down = any(
+                        bool(user32.GetAsyncKeyState(vk) & 0x8000)
+                        for vk in (
+                            list(range(0x41, 0x5B))  # A-Z
+                            + list(range(0x30, 0x3A))  # 0-9
+                            + [0x08, 0x09, 0x0D, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xDE]
+                        )
+                    )
                     space_down = bool(user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
-                    if mod_down:
+                    if mod_down or typing_down:
                         space_detector.note_other_key()
                     elif space_down and not space_was_down:
                         if space_detector.press():

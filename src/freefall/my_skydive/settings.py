@@ -89,7 +89,7 @@ class AppSettings:
     voice_text_shortcut: str = "Ctrl+D"
     note_text_color: str = "#FFD60A"
     mode: str = "do_it"
-    stream_mode: str = "screenshot"
+    stream_mode: str = "live"
     private_app: str = ""
     muted: bool = False
     consent_accepted_providers: list[str] = field(default_factory=list)
@@ -114,7 +114,7 @@ class AppSettings:
         if self.mode not in VALID_MODES:
             self.mode = "do_it"
         if self.stream_mode not in VALID_STREAM_MODES:
-            self.stream_mode = "screenshot"
+            self.stream_mode = "live"
         if not self.global_shortcut.strip():
             self.global_shortcut = "Ctrl+Space"
         if not self.voice_text_shortcut.strip():

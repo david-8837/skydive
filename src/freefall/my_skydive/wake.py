@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Callable
 
+from .logger import log_error
+
 _WAKE_SCRIPT = r"""
 $ErrorActionPreference = "SilentlyContinue"
 Add-Type -AssemblyName System.Speech
@@ -91,10 +93,10 @@ class LocalWakeWordListener:
                         self._last_wake = now
                         try:
                             self.on_wake()
-                        except Exception:
-                            pass
-        except Exception:
-            pass
+                        except Exception as exc:
+                            log_error("wake", f"on_wake callback failed: {exc}")
+        except Exception as exc:
+            log_error("wake", f"wake listener failed: {exc}")
         finally:
             proc = self._proc
             self._proc = None

@@ -26,21 +26,60 @@ def wav_peak_level(wav_bytes: bytes) -> int:
     return max(abs(s) for s in samples)
 
 
+def clean_device_name(raw_name: str) -> str:
+    """Clean noisy Windows Bluetooth/driver suffixes and newlines from a mic name."""
+    import re
+
+    name = (raw_name or "").replace("\r", " ").replace("\n", " ")
+    name = re.sub(r"\(@System32\\[^)]*;([^)]+)\)", r"(\1)", name)
+    name = name.replace("%0", "").replace(";", "").strip()
+    name = re.sub(r"\s+", " ", name)
+    return name
+
+
+_SKIP_MIC_SUBSTRINGS = (
+    "sound mapper",
+    "primary sound capture",
+    "pc speaker",
+    "stereo mix",
+    "what u hear",
+)
+
+
+def filter_and_dedupe_devices(raw_devices: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Filter out virtual loopback/speaker entries and collapse truncated MME duplicates."""
+    cleaned: list[tuple[int, str]] = []
+    for idx, raw in raw_devices:
+        name = clean_device_name(raw)
+        if not name:
+            continue
+        low = name.lower()
+        if any(bad in low for bad in _SKIP_MIC_SUBSTRINGS):
+            continue
+        cleaned.append((idx, name))
+
+    # Prefer longest version when a truncated 31-char MME name is a prefix of a full name
+    cleaned_sorted = sorted(cleaned, key=lambda pair: (-len(pair[1]), pair[0]))
+    kept: list[tuple[int, str]] = []
+    for idx, name in cleaned_sorted:
+        low = name.lower()
+        if any(existing.lower().startswith(low) for _i, existing in kept):
+            continue
+        kept.append((idx, name))
+    return sorted(kept, key=lambda pair: pair[0])
+
+
 def list_input_devices() -> list[tuple[int, str]]:
-    """Return available microphone input devices as [(index, name), ...]."""
+    """Return clean, deduplicated microphone input devices as [(index, name), ...]."""
     try:
         import sounddevice as sd
 
         devs = sd.query_devices()
-        out: list[tuple[int, str]] = []
-        seen: set[str] = set()
+        raw: list[tuple[int, str]] = []
         for idx, d in enumerate(devs):
             if int(d.get("max_input_channels", 0)) > 0:
-                name = str(d.get("name", "")).strip()
-                if name and name not in seen:
-                    seen.add(name)
-                    out.append((idx, name))
-        return out
+                raw.append((idx, str(d.get("name", ""))))
+        return filter_and_dedupe_devices(raw)
     except Exception:
         return []
 

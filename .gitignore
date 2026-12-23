@@ -13,5 +13,6 @@ clients/windows/packaging/out/
 *.egg-info/
 build/
 dist/
+*.spec
 .pytest_cache/
 *.sqlite

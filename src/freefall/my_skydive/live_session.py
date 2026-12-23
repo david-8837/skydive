@@ -30,10 +30,17 @@ from ..providers.gemini_live import (
 from .executor import ActionOp, execute_actions, norm_to_screen
 from .hinglish import normalize_hinglish_command
 from .labels import NumberLabelStore
+from .logger import log_error, log_info
 from .memory import add_memory, build_memories_block, remove_memory
 from .overlay import DrawOp
+from .routines import find_routine
 from .runner import build_profile_block, capture_screen_jpeg, requires_confirmation
 from .settings import AppSettings, get_api_key
+from .shortcuts import (
+    find_desktop_shortcut as _find_desktop_shortcut,
+    get_desktop_and_start_menu_dirs as _get_desktop_and_start_menu_dirs,
+    score_shortcut_match as _score_shortcut_match,
+)
 from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
 from .voice import resolve_input_device
 from .window_tools import (
@@ -88,120 +95,7 @@ _APP_ALIASES: dict[str, str] = {
 }
 
 
-def _get_desktop_and_start_menu_dirs() -> tuple[list, list]:
-    """Return (desktop_dirs, start_menu_dirs), including OneDrive-redirected Desktop."""
-    import ctypes
-    import os
-    import sys
-    from pathlib import Path
-
-    desktop_dirs: list[Path] = []
-    start_dirs: list[Path] = []
-
-    if sys.platform == "win32":
-        # Query Windows Shell directly so OneDrive-redirected Desktop is always found first
-        buf = ctypes.create_unicode_buffer(260)
-        for csidl in (0x0010, 0x0019):  # CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY
-            try:
-                if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
-                    desktop_dirs.append(Path(buf.value))
-            except Exception:
-                pass
-        for csidl in (0x0002, 0x0017):  # CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS
-            try:
-                if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
-                    start_dirs.append(Path(buf.value))
-            except Exception:
-                pass
-
-    onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer") or ""
-    if onedrive:
-        desktop_dirs.append(Path(onedrive) / "Desktop")
-    desktop_dirs.extend([
-        Path.home() / "OneDrive" / "Desktop",
-        Path.home() / "Desktop",
-        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
-    ])
-
-    def _dedupe(paths: list[Path]) -> list[Path]:
-        seen: set[str] = set()
-        out: list[Path] = []
-        for p in paths:
-            key = str(p).lower()
-            if key not in seen:
-                seen.add(key)
-                out.append(p)
-        return out
-
-    return _dedupe(desktop_dirs), _dedupe(start_dirs)
-
-
-def _score_shortcut_match(stem: str, query: str) -> int:
-    """Score a shortcut filename stem against query, handling copy suffixes like 'YouTube (1)'."""
-    import re
-
-    q = (query or "").strip().lower()
-    s = (stem or "").strip().lower()
-    if not q or not s:
-        return 0
-    s_base = re.sub(r"\s*\(\d+\)$", "", s).strip()
-    if s == q:
-        return 100
-    if s_base == q:
-        return 98  # e.g. 'YouTube (1)' beats 'YouTube Music' (80)
-    if s.startswith(q + " "):
-        return 80
-    if s.startswith(q):
-        return 75
-    if q in s:
-        return 55
-    return 0
-
-
-def _find_desktop_shortcut(
-    name: str,
-    *,
-    desktop_dirs: list | None = None,
-    start_menu_dirs: list | None = None,
-) -> str | None:
-    """Find a matching .lnk or .url shortcut, preferring the user's real Desktop (incl. OneDrive)."""
-    from pathlib import Path
-
-    q = (name or "").strip().lower()
-    if not q or len(q) < 2:
-        return None
-    if desktop_dirs is None or start_menu_dirs is None:
-        d_dirs, s_dirs = _get_desktop_and_start_menu_dirs()
-        desktop_dirs = d_dirs if desktop_dirs is None else desktop_dirs
-        start_menu_dirs = s_dirs if start_menu_dirs is None else start_menu_dirs
-
-    def _best_in_dirs(dirs: list, *, recursive: bool, bonus: int) -> tuple[int, str | None]:
-        best_path: str | None = None
-        best_score = 0
-        for raw_d in dirs:
-            d = Path(raw_d)
-            if not d.exists():
-                continue
-            try:
-                it = d.rglob("*") if recursive else d.iterdir()
-                for item in it:
-                    if not item.is_file() or item.suffix.lower() not in (".lnk", ".url"):
-                        continue
-                    sc = _score_shortcut_match(item.stem, q)
-                    if sc > 0:
-                        total = sc + bonus
-                        if total > best_score:
-                            best_score = total
-                            best_path = str(item)
-            except OSError:
-                continue
-        return best_score, best_path
-
-    d_score, d_path = _best_in_dirs(desktop_dirs, recursive=False, bonus=20)
-    if d_path and d_score > 0:
-        return d_path
-    _s_score, s_path = _best_in_dirs(start_menu_dirs, recursive=True, bonus=0)
-    return s_path
+# Shortcut discovery moved to shortcuts.py (re-exported above as _find_desktop_shortcut / _score_shortcut_match).
 
 
 def build_live_tools(mode: str) -> list[ToolSpec]:
@@ -388,6 +282,15 @@ def build_live_tools(mode: str) -> list[ToolSpec]:
                     "right_app": {"type": "string"},
                 },
                 "required": ["left_app", "right_app"],
+            },
+        ),
+        ToolSpec(
+            name="run_routine",
+            description="Run one of the user's saved quick routines by name (e.g. 'Study mode', 'Music mode').",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
             },
         ),
     ]
@@ -590,6 +493,30 @@ class RealTimeLiveSession:
                 self._force_frame.set()
             return {"ok": ok, "result": msg}
 
+        if name == "run_routine":
+            import os
+
+            r_name = str(args.get("name", "")).strip()
+            routine = find_routine(r_name)
+            if routine is None:
+                return {"ok": False, "error": f"No saved routine named '{r_name}'."}
+            opened = []
+            for app_name in routine.apps:
+                low = app_name.lower()
+                target = _find_desktop_shortcut(app_name) or _APP_ALIASES.get(low, app_name)
+                try:
+                    os.startfile(target)
+                    opened.append(app_name)
+                except Exception as exc:
+                    log_error("routine", f"failed to open {app_name}: {exc}")
+            if not opened:
+                return {"ok": False, "error": f"Could not open any apps for '{routine.name}'."}
+            if routine.side_by_side and len(opened) >= 2:
+                time.sleep(1.2)
+                arrange_side_by_side(opened[0], opened[1])
+            self._force_frame.set()
+            return {"ok": True, "result": f"Started {routine.name} ({', '.join(opened)})."}
+
         if name == "click_number":
             try:
                 num = int(args.get("number", 0))
@@ -760,6 +687,7 @@ class RealTimeLiveSession:
                 "When the user asks to search YouTube or Google, ALWAYS call web_search(site, query) directly in 1 step. "
                 "When the user asks to snap left/right, minimize, maximize, restore, or close a window, ALWAYS call manage_window(action, target). "
                 "When the user asks to put two apps side by side, call arrange_side_by_side(left_app, right_app). "
+                "When the user asks for a saved routine like 'Study mode' or 'Music mode', call run_routine(name). "
                 "When the user asks for a new tab, next tab, previous tab, close tab, or reopen tab, call browser_tab(action). "
                 "When the user says 'show numbers' or wants numbered labels on screen, call show_numbers(). When they say 'click 5', call click_number(5). "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
@@ -841,190 +769,217 @@ class RealTimeLiveSession:
             playback_thread.start()
 
         self.on_status("Connecting")
+        retry_delays = (1.5, 3.0, 6.0)
+        attempt = 0
         try:
-            async with connect(ws_url, additional_headers=headers, ssl=ssl_ctx, open_timeout=15) as ws:
-                await ws.send(json.dumps(setup_msg))
-                # Wait for setupComplete
-                raw_setup = await asyncio.wait_for(ws.recv(), timeout=15)
-                if isinstance(raw_setup, (bytes, bytearray)):
-                    raw_setup = raw_setup.decode("utf-8")
-                setup_ack = json.loads(raw_setup)
-                if "error" in setup_ack:
-                    raise RuntimeError(str(setup_ack["error"])[:140])
-
-                self.on_status("Listening")
-
-                async def send_mic_loop():
-                    while not self._stop_event.is_set():
-                        try:
-                            pcm = await asyncio.wait_for(audio_queue.get(), timeout=0.25)
-                        except asyncio.TimeoutError:
-                            continue
-                        if self._paused.is_set() or self.settings.muted:
-                            continue
-                        msg = {
-                            "realtimeInput": {
-                                "audio": {
-                                    "data": base64.b64encode(pcm).decode("ascii"),
-                                    "mimeType": f"audio/pcm;rate={MIC_SAMPLE_RATE}",
-                                }
-                            }
-                        }
-                        await ws.send(json.dumps(msg))
-
-                async def send_screen_loop():
-                    last_sent = 0.0
-                    while not self._stop_event.is_set():
-                        await asyncio.sleep(0.2)
-                        if self._paused.is_set():
-                            continue
-                        forced = self._force_frame.is_set()
-                        now = time.monotonic()
-                        if not forced and (now - last_sent < FRAME_INTERVAL_S):
-                            continue
-                        self._force_frame.clear()
-                        last_sent = now
-                        try:
-                            # Run sharp 1440px capture off the asyncio loop so voice audio NEVER pauses!
-                            frame, _ms = await asyncio.to_thread(capture_screen_jpeg, 1440, 78)
-                            msg = {
-                                "realtimeInput": {
-                                    "video": {
-                                        "data": base64.b64encode(frame.jpeg).decode("ascii"),
-                                        "mimeType": "image/jpeg",
-                                    }
-                                }
-                            }
-                            await ws.send(json.dumps(msg))
-                        except Exception:
-                            pass
-
-                async def send_text_loop():
-                    assert self._pending_text is not None
-                    while not self._stop_event.is_set():
-                        try:
-                            txt = await asyncio.wait_for(self._pending_text.get(), timeout=0.25)
-                        except asyncio.TimeoutError:
-                            continue
-                        self.on_status("Thinking")
-                        parts: list[dict] = []
-                        try:
-                            # Attach fresh current screen directly with typed command so frame & prompt stay ordered
-                            frame, _ms = await asyncio.to_thread(capture_screen_jpeg, 1440, 78)
-                            parts.append(
-                                {
-                                    "inlineData": {
-                                        "mimeType": "image/jpeg",
-                                        "data": base64.b64encode(frame.jpeg).decode("ascii"),
-                                    }
-                                }
-                            )
-                        except Exception:
-                            pass
-                        parts.append({"text": txt})
-                        msg = {
-                            "clientContent": {
-                                "turns": [{"role": "user", "parts": parts}],
-                                "turnComplete": True,
-                            }
-                        }
-                        await ws.send(json.dumps(msg))
-
-                async def recv_loop():
-                    turn_buf: list[str] = []
-                    part_text_buf: list[str] = []
-                    saw_out_transcript = False
-                    while not self._stop_event.is_set():
-                        try:
-                            raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
-                        except asyncio.TimeoutError:
-                            continue
-                        if isinstance(raw, (bytes, bytearray)):
-                            raw = raw.decode("utf-8")
-                        data = json.loads(raw)
-
-                        # Handle real-time tool calls (open_app, click_at, type_text, etc.)
-                        tc = data.get("toolCall")
-                        if tc and isinstance(tc, dict):
-                            responses = []
-                            for call in tc.get("functionCalls") or []:
-                                call_id = call.get("id", "")
-                                fname = call.get("name", "")
-                                fargs = call.get("args") or {}
-                                self.on_status(f"Doing: {fname}")
-                                result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
-                                responses.append({"id": call_id, "name": fname, "response": result})
-                            if responses:
-                                await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
-                            continue
-
-                        sc = data.get("serverContent")
-                        if not sc:
-                            continue
-
-                        # Queue spoken audio chunks onto dedicated playback thread (non-blocking!)
-                        model_turn = sc.get("modelTurn") or {}
-                        for part in model_turn.get("parts") or []:
-                            inline = part.get("inlineData") or {}
-                            if inline.get("mimeType", "").startswith("audio/pcm") and inline.get("data"):
-                                if out_stream is not None and not self._paused.is_set():
-                                    try:
-                                        pcm_out = base64.b64decode(inline["data"])
-                                        if not playback_queue.full():
-                                            playback_queue.put_nowait(pcm_out)
-                                    except Exception:
-                                        pass
-                            txt = part.get("text")
-                            if txt and not part.get("thought"):
-                                part_text_buf.append(txt)
-
-                        # Prefer outputTranscription so replies NEVER duplicate with modelTurn text!
-                        out_tr = sc.get("outputTranscription") or {}
-                        if out_tr.get("text"):
-                            saw_out_transcript = True
-                            turn_buf.append(out_tr["text"])
-                            self.on_status("Speaking")
-                            self.on_reply("".join(turn_buf).strip())
-                        elif not saw_out_transcript and part_text_buf:
-                            self.on_status("Speaking")
-                            self.on_reply("".join(part_text_buf).strip())
-
-                        # Handle interruption / barge-in: drain queued audio immediately!
-                        if sc.get("interrupted"):
-                            turn_buf.clear()
-                            part_text_buf.clear()
-                            saw_out_transcript = False
-                            while not playback_queue.empty():
-                                try:
-                                    playback_queue.get_nowait()
-                                except _q.Empty:
-                                    break
-                            self.on_status("Listening")
-
-                        if sc.get("turnComplete"):
-                            full = "".join(turn_buf if saw_out_transcript else part_text_buf).strip()
-                            turn_buf.clear()
-                            part_text_buf.clear()
-                            saw_out_transcript = False
-                            if full and self.on_turn_text:
-                                self.on_turn_text(full)
-                            if not self._paused.is_set():
-                                self.on_status("Listening")
-
-                tasks = [
-                    asyncio.create_task(send_mic_loop()),
-                    asyncio.create_task(send_screen_loop()),
-                    asyncio.create_task(send_text_loop()),
-                    asyncio.create_task(recv_loop()),
-                ]
+            while not self._stop_event.is_set():
                 try:
-                    while not self._stop_event.is_set():
-                        await asyncio.sleep(0.1)
-                        if any(t.done() for t in tasks):
-                            break
-                finally:
-                    for t in tasks:
-                        t.cancel()
+                    async with connect(ws_url, additional_headers=headers, ssl=ssl_ctx, open_timeout=15) as ws:
+                        await ws.send(json.dumps(setup_msg))
+                        # Wait for setupComplete
+                        raw_setup = await asyncio.wait_for(ws.recv(), timeout=15)
+                        if isinstance(raw_setup, (bytes, bytearray)):
+                            raw_setup = raw_setup.decode("utf-8")
+                        setup_ack = json.loads(raw_setup)
+                        if "error" in setup_ack:
+                            raise RuntimeError(str(setup_ack["error"])[:140])
+
+                        attempt = 0  # connected cleanly
+                        self.on_status("Listening")
+                        log_info("live", "Connected to Gemini Live session")
+
+                        async def send_mic_loop():
+                            while not self._stop_event.is_set():
+                                try:
+                                    pcm = await asyncio.wait_for(audio_queue.get(), timeout=0.25)
+                                except asyncio.TimeoutError:
+                                    continue
+                                if self._paused.is_set() or self.settings.muted:
+                                    continue
+                                msg = {
+                                    "realtimeInput": {
+                                        "audio": {
+                                            "data": base64.b64encode(pcm).decode("ascii"),
+                                            "mimeType": f"audio/pcm;rate={MIC_SAMPLE_RATE}",
+                                        }
+                                    }
+                                }
+                                await ws.send(json.dumps(msg))
+
+                        async def send_screen_loop():
+                            last_sent = 0.0
+                            while not self._stop_event.is_set():
+                                await asyncio.sleep(0.2)
+                                if self._paused.is_set():
+                                    continue
+                                forced = self._force_frame.is_set()
+                                now = time.monotonic()
+                                if not forced and (now - last_sent < FRAME_INTERVAL_S):
+                                    continue
+                                self._force_frame.clear()
+                                last_sent = now
+                                try:
+                                    # Respect private_app window-only capture & active monitor
+                                    frame, _ms = await asyncio.to_thread(
+                                        capture_screen_jpeg,
+                                        1440,
+                                        78,
+                                        private_app=self.settings.private_app,
+                                    )
+                                    msg = {
+                                        "realtimeInput": {
+                                            "video": {
+                                                "data": base64.b64encode(frame.jpeg).decode("ascii"),
+                                                "mimeType": "image/jpeg",
+                                            }
+                                        }
+                                    }
+                                    await ws.send(json.dumps(msg))
+                                except Exception as exc:
+                                    log_error("live_capture", exc)
+
+                        async def send_text_loop():
+                            assert self._pending_text is not None
+                            while not self._stop_event.is_set():
+                                try:
+                                    txt = await asyncio.wait_for(self._pending_text.get(), timeout=0.25)
+                                except asyncio.TimeoutError:
+                                    continue
+                                self.on_status("Thinking")
+                                parts: list[dict] = []
+                                try:
+                                    frame, _ms = await asyncio.to_thread(
+                                        capture_screen_jpeg,
+                                        1440,
+                                        78,
+                                        private_app=self.settings.private_app,
+                                    )
+                                    parts.append(
+                                        {
+                                            "inlineData": {
+                                                "mimeType": "image/jpeg",
+                                                "data": base64.b64encode(frame.jpeg).decode("ascii"),
+                                            }
+                                        }
+                                    )
+                                except Exception as exc:
+                                    log_error("live_text_capture", exc)
+                                parts.append({"text": txt})
+                                msg = {
+                                    "clientContent": {
+                                        "turns": [{"role": "user", "parts": parts}],
+                                        "turnComplete": True,
+                                    }
+                                }
+                                await ws.send(json.dumps(msg))
+
+                        async def recv_loop():
+                            turn_buf: list[str] = []
+                            part_text_buf: list[str] = []
+                            saw_out_transcript = False
+                            while not self._stop_event.is_set():
+                                try:
+                                    raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
+                                except asyncio.TimeoutError:
+                                    continue
+                                if isinstance(raw, (bytes, bytearray)):
+                                    raw = raw.decode("utf-8")
+                                data = json.loads(raw)
+
+                                # Handle real-time tool calls
+                                tc = data.get("toolCall")
+                                if tc and isinstance(tc, dict):
+                                    responses = []
+                                    for call in tc.get("functionCalls") or []:
+                                        call_id = call.get("id", "")
+                                        fname = call.get("name", "")
+                                        fargs = call.get("args") or {}
+                                        self.on_status(f"Doing: {fname}")
+                                        result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
+                                        responses.append({"id": call_id, "name": fname, "response": result})
+                                    if responses:
+                                        await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
+                                    continue
+
+                                sc = data.get("serverContent")
+                                if not sc:
+                                    continue
+
+                                model_turn = sc.get("modelTurn") or {}
+                                for part in model_turn.get("parts") or []:
+                                    inline = part.get("inlineData") or {}
+                                    if inline.get("mimeType", "").startswith("audio/pcm") and inline.get("data"):
+                                        if out_stream is not None and not self._paused.is_set():
+                                            try:
+                                                pcm_out = base64.b64decode(inline["data"])
+                                                if not playback_queue.full():
+                                                    playback_queue.put_nowait(pcm_out)
+                                            except Exception:
+                                                pass
+                                    txt = part.get("text")
+                                    if txt and not part.get("thought"):
+                                        part_text_buf.append(txt)
+
+                                out_tr = sc.get("outputTranscription") or {}
+                                if out_tr.get("text"):
+                                    saw_out_transcript = True
+                                    turn_buf.append(out_tr["text"])
+                                    self.on_status("Speaking")
+                                    self.on_reply("".join(turn_buf).strip())
+                                elif not saw_out_transcript and part_text_buf:
+                                    self.on_status("Speaking")
+                                    self.on_reply("".join(part_text_buf).strip())
+
+                                if sc.get("interrupted"):
+                                    turn_buf.clear()
+                                    part_text_buf.clear()
+                                    saw_out_transcript = False
+                                    while not playback_queue.empty():
+                                        try:
+                                            playback_queue.get_nowait()
+                                        except _q.Empty:
+                                            break
+                                    self.on_status("Listening")
+
+                                if sc.get("turnComplete"):
+                                    full = "".join(turn_buf if saw_out_transcript else part_text_buf).strip()
+                                    turn_buf.clear()
+                                    part_text_buf.clear()
+                                    saw_out_transcript = False
+                                    if full and self.on_turn_text:
+                                        self.on_turn_text(full)
+                                    if not self._paused.is_set():
+                                        self.on_status("Listening")
+
+                        tasks = [
+                            asyncio.create_task(send_mic_loop()),
+                            asyncio.create_task(send_screen_loop()),
+                            asyncio.create_task(send_text_loop()),
+                            asyncio.create_task(recv_loop()),
+                        ]
+                        try:
+                            while not self._stop_event.is_set():
+                                await asyncio.sleep(0.1)
+                                if any(t.done() for t in tasks):
+                                    for t in tasks:
+                                        if t.done() and not t.cancelled() and t.exception():
+                                            raise t.exception()
+                                    break
+                        finally:
+                            for t in tasks:
+                                t.cancel()
+                        break  # clean exit
+                except Exception as exc:
+                    if self._stop_event.is_set():
+                        break
+                    log_error("live_ws", f"attempt {attempt + 1} failed: {exc}")
+                    if attempt >= len(retry_delays):
+                        raise
+                    delay = retry_delays[attempt]
+                    attempt += 1
+                    self.on_status("Reconnecting")
+                    self.on_reply(f"Connection dropped — reconnecting in {delay:.0f}s…", )
+                    await asyncio.sleep(delay)
         finally:
             try:
                 playback_queue.put_nowait(None)
