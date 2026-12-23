@@ -122,3 +122,63 @@ def annotate_frame_with_marks(frame: Frame, marks: list[HiddenMark], quality: in
         return Frame(jpeg=buf.getvalue(), width=w, height=h, t=frame.t)
     except Exception:
         return frame
+
+
+def describe_screen_position(norm_x: float, norm_y: float) -> str:
+    """Convert normalized (0-1000) coords into plain English ('top-left', 'middle', 'bottom-right')."""
+    if norm_y < 333:
+        v = "top"
+    elif norm_y < 667:
+        v = "middle"
+    else:
+        v = "bottom"
+
+    if norm_x < 333:
+        h = "left"
+    elif norm_x < 667:
+        h = "center"
+    else:
+        h = "right"
+
+    if v == "middle" and h == "center":
+        return "center"
+    return f"{v}-{h}"
+
+
+def find_matching_marks(query: str, marks: list[HiddenMark]) -> list[HiddenMark]:
+    """Return all HiddenMarks matching `query` (exact first, then starts-with, then contains)."""
+    q = (query or "").strip().lower()
+    if not q or not marks:
+        return []
+    exact = [m for m in marks if m.name.lower() == q]
+    if exact:
+        return exact
+    starts = [m for m in marks if m.name.lower().startswith(q)]
+    if starts:
+        return starts
+    return [m for m in marks if q in m.name.lower()]
+
+
+def format_ambiguous_question(query: str, matches: list[HiddenMark]) -> str:
+    """Build a plain-words question when more than one item matches (never mentions mark numbers)."""
+    parts = [f"'{m.name}' ({describe_screen_position(m.x, m.y)})" for m in matches[:4]]
+    return f"I found {len(matches)} matching items for '{query}': " + ", ".join(parts) + ". Which one should I click?"
+
+
+def get_mouse_norm_position(screen_w: int, screen_h: int, origin_x: int = 0, origin_y: int = 0) -> tuple[float, float] | None:
+    """Return the user's real mouse cursor in 0-1000 coords inside the given region."""
+    import ctypes
+    import sys
+
+    if sys.platform != "win32":
+        return None
+
+    class _PT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    pt = _PT()
+    if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+        return None
+    nx = ((pt.x - origin_x) / max(1, screen_w - 1)) * 1000.0
+    ny = ((pt.y - origin_y) / max(1, screen_h - 1)) * 1000.0
+    return (max(0.0, min(1000.0, nx)), max(0.0, min(1000.0, ny)))
