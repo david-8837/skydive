@@ -968,45 +968,56 @@ class MySkydiveApp:
             popup_ref[0] = pop
             pop.overrideredirect(True)
             pop.attributes("-topmost", True)
-            pop.configure(bg=DIVIDER)
-            inner = tk.Frame(pop, bg="#25272C", padx=5, pady=5)
-            inner.pack(padx=1, pady=1)
+            pop.configure(bg="#26282E")
+            pop.update_idletasks()
+            try:
+                _apply_rounded_corners(pop)
+            except Exception:
+                pass
+
+            inner = tk.Frame(pop, bg="#26282E", padx=10, pady=10)
+            inner.pack(fill="both", expand=True)
 
             cur = self.voice_var.get()
-            for vname in VALID_VOICES:
-                lbl = VOICE_LABELS[vname]
-                gender = "Female" if "Female" in lbl else "Male"
-                is_sel = (lbl == cur)
-                row_bg = "#304863" if is_sel else "#25272C"
-                row = tk.Frame(inner, bg=row_bg, padx=10, pady=6, cursor="hand2")
-                row.pack(fill="x", pady=1)
-                chk = tk.Label(row, text="✓" if is_sel else "", fg="#60A5FA", bg=row_bg, width=2, anchor="w", font=("Segoe UI", 9, "bold"))
-                chk.pack(side="left")
-                nm = tk.Label(row, text=vname, fg=FG, bg=row_bg, anchor="w", font=("Segoe UI", 9, "bold" if is_sel else "normal"), width=9)
-                nm.pack(side="left")
-                tag_fg = "#F9A8D4" if gender == "Female" else "#93C5FD"
-                tag = tk.Label(row, text=gender, fg=tag_fg, bg=row_bg, anchor="e", font=("Segoe UI", 8))
-                tag.pack(side="right", padx=(10, 0))
+            females = [v for v in VALID_VOICES if "Female" in VOICE_LABELS[v]]
+            males = [v for v in VALID_VOICES if "Male" in VOICE_LABELS[v]]
 
-                def _on_enter(_ev, r=row, ws=(row, chk, nm, tag), sel=is_sel):
-                    if not sel:
-                        for widget in ws:
-                            widget.configure(bg="#32353C")
-
-                def _on_leave(_ev, r=row, ws=(row, chk, nm, tag), sel=is_sel):
-                    if not sel:
-                        for widget in ws:
-                            widget.configure(bg="#25272C")
-
-                for widget in (row, chk, nm, tag):
-                    widget.bind("<Enter>", _on_enter)
-                    widget.bind("<Leave>", _on_leave)
-                    widget.bind("<Button-1>", lambda _ev, l=lbl: _select(l))
+            for col_idx, (heading, h_color, voices) in enumerate((
+                ("FEMALE", "#F9A8D4", females),
+                ("MALE", "#93C5FD", males),
+            )):
+                col = tk.Frame(inner, bg="#26282E")
+                col.grid(row=0, column=col_idx, sticky="n", padx=(0 if col_idx == 0 else 8, 0))
+                tk.Label(
+                    col, text=heading, fg=h_color, bg="#26282E",
+                    font=("Segoe UI", 7, "bold"), anchor="w", padx=8,
+                ).pack(fill="x", pady=(0, 4))
+                for vname in voices:
+                    lbl = VOICE_LABELS[vname]
+                    is_sel = (lbl == cur)
+                    rw, rh = 112, 30
+                    rc = tk.Canvas(col, width=rw, height=rh, bg="#26282E", highlightthickness=0, cursor="hand2")
+                    rc.pack(pady=2)
+                    img_sel = ImageTk.PhotoImage(_round_rect_img(rw, rh, 8, "#2B4666", "#3B82F6", 1, "#26282E"), master=pop)
+                    img_idle = ImageTk.PhotoImage(_round_rect_img(rw, rh, 8, "#2F3239", "#2F3239", 0, "#26282E"), master=pop)
+                    img_hov = ImageTk.PhotoImage(_round_rect_img(rw, rh, 8, "#3B3E47", "#4D525E", 1, "#26282E"), master=pop)
+                    rc._imgs = (img_sel, img_idle, img_hov)  # type: ignore[attr-defined]
+                    bi = rc.create_image(0, 0, anchor="nw", image=img_sel if is_sel else img_idle)
+                    if is_sel:
+                        rc.create_text(12, rh // 2, text="✓", fill="#60A5FA", font=("Segoe UI", 9, "bold"), anchor="w")
+                    rc.create_text(26 if is_sel else 14, rh // 2, text=vname, fill=FG, font=("Segoe UI", 9, "bold" if is_sel else "normal"), anchor="w")
+                    if not is_sel:
+                        rc.bind("<Enter>", lambda _ev, c=rc, i=bi, im=img_hov: c.itemconfigure(i, image=im))
+                        rc.bind("<Leave>", lambda _ev, c=rc, i=bi, im=img_idle: c.itemconfigure(i, image=im))
+                    rc.bind("<Button-1>", lambda _ev, l=lbl: _select(l))
 
             pop.update_idletasks()
-            px = cv.winfo_rootx() + w - pop.winfo_reqwidth()
-            py = cv.winfo_rooty() + h + 5
-            pop.geometry(f"+{px}+{py}")
+            pw, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()
+            px = cv.winfo_rootx() + w - pw
+            screen_h = pop.winfo_screenheight()
+            py_below = cv.winfo_rooty() + h + 6
+            py = (cv.winfo_rooty() - ph - 6) if (py_below + ph > screen_h - 48) else py_below
+            pop.geometry(f"{pw}x{ph}+{max(8, px)}+{max(8, py)}")
             pop.focus_force()
             pop.bind("<FocusOut>", lambda _ev: self.root.after(120, _close_popup))
             pop.bind("<Escape>", _close_popup)
