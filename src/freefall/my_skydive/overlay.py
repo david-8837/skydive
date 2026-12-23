@@ -89,7 +89,7 @@ class TeachOverlay:
     def __init__(self, master: tk.Misc, note_color: str = "#FFD60A"):
         self.note_color = note_color
         self.win = tk.Toplevel(master)
-        self.win.title("My Skydive Overlay")
+        self.win.title("Friday Overlay")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-transparentcolor", TRANSPARENT_KEY)

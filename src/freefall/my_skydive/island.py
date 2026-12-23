@@ -249,7 +249,7 @@ class DynamicIsland:
         self._muted = bool(muted)
 
         self.win = tk.Toplevel(master)
-        self.win.title("My Skydive Island")
+        self.win.title("Friday Island")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
 

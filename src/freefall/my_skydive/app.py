@@ -6,7 +6,7 @@ import ctypes
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import colorchooser
+from tkinter import colorchooser, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -326,7 +326,7 @@ class MySkydiveApp:
         self.start_btn = tk.Canvas(footer, width=190, height=38, bg=SIDEBAR_BG, highlightthickness=0, cursor="hand2")
         self.start_btn.pack(side="right", padx=(8, 0))
         self._start_btn_bg = self.start_btn.create_image(0, 0, anchor="nw", image=self._start_btn_img_on)
-        self._start_btn_txt = self.start_btn.create_text(95, 19, text="▶  Start My Skydive", fill="#FFFFFF", font=("Segoe UI", 10, "bold"))
+        self._start_btn_txt = self.start_btn.create_text(95, 19, text="▶  Start Friday", fill="#FFFFFF", font=("Segoe UI", 10, "bold"))
         self.start_btn.bind("<Enter>", lambda _e: self.start_btn.itemconfigure(self._start_btn_bg, image=self._start_btn_img_end_hover if self._active else self._start_btn_img_hover))
         self.start_btn.bind("<Leave>", lambda _e: self._refresh_start_button())
         self.start_btn.bind("<ButtonPress-1>", lambda _e: self.start_btn.coords(self._start_btn_txt, 95, 20))
@@ -427,7 +427,7 @@ class MySkydiveApp:
             self._content_canvas.yview_moveto(0.0)
 
     def _render_profile(self) -> None:
-        self._section_title("Your Profile", "Tell My Skydive about yourself so it remembers your name and preferences.")
+        self._section_title("Your Profile", "Tell Friday about yourself so it remembers your name and preferences.")
 
         box = self._group_box("Personal info")
         self._setting_row(
@@ -449,7 +449,7 @@ class MySkydiveApp:
         self._bio_widget.insert("1.0", self.user_bio_text)
 
     def _render_memory(self) -> None:
-        self._section_title("Saved Memory", "Everything My Skydive remembers about you across restarts.")
+        self._section_title("Saved Memory", "Everything Friday remembers about you across restarts.")
 
         add_box = self._group_box("Add a memory manually")
         add_row = tk.Frame(add_box, bg=CARD_BG)
@@ -825,7 +825,7 @@ class MySkydiveApp:
         return sw_cv
 
     def _render_general(self) -> None:
-        self._section_title("General", "Choose how My Skydive works when you press Start.")
+        self._section_title("General", "Choose how Friday works when you press Start.")
 
         tk.Label(self.content, text="Assistant mode", fg=FG, bg=CONTENT_BG, font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
         self._option_cards(
@@ -848,7 +848,7 @@ class MySkydiveApp:
         box = self._group_box("Quick info")
         tk.Label(
             box,
-            text="Tap 'Start My Skydive' below to hide this window and launch the floating Dynamic Island at the top center of your screen.",
+            text="Tap 'Start Friday' below to hide this window and launch the floating Dynamic Island at the top center of your screen.",
             fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=540
         ).pack(fill="x")
 
@@ -856,7 +856,7 @@ class MySkydiveApp:
         srow = tk.Frame(sbox, bg=CARD_BG, pady=2)
         srow.pack(fill="x")
         self._autostart_var = tk.BooleanVar(value=is_autostart_enabled())
-        tk.Label(srow, text="Start MySkydive with Windows", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
+        tk.Label(srow, text="Start Friday with Windows", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
 
         def _toggle_autostart():
             ok, msg = set_autostart(bool(self._autostart_var.get()))
@@ -914,7 +914,7 @@ class MySkydiveApp:
         sr = tk.Frame(sbox, bg=CARD_BG, pady=5)
         sr.pack(fill="x")
         tk.Label(sr, text="Gentle listening chime", fg=FG, bg=CARD_BG, font=("Segoe UI", 10), anchor="w").pack(side="left")
-        tk.Label(sr, text="Soft tone when My Skydive starts listening.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
+        tk.Label(sr, text="Soft tone when Friday starts listening.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left", padx=(10, 0))
         self._pill_switch(sr, self.sound_cues_var).pack(side="right")
 
     def _render_island(self) -> None:
@@ -978,8 +978,8 @@ class MySkydiveApp:
         # --- Quick Wake (Local Wake Word + Double-Space) ---
         wbox = self._group_box("Quick Wake (optional)")
         for lbl, var, desc in (
-            ("Local 'Hey Skydive' wake word", self.wake_word_var, "Uses built-in Windows speech offline. No cloud audio."),
-            ("Double-Space to wake", self.double_space_var, "Two quick Space taps open or toggle My Skydive."),
+            ("Local 'Hey Friday' wake word", self.wake_word_var, "Uses built-in Windows speech offline. No cloud audio."),
+            ("Double-Space to wake", self.double_space_var, "Two quick Space taps open or toggle Friday."),
         ):
             wr = tk.Frame(wbox, bg=CARD_BG, pady=6)
             wr.pack(fill="x")
@@ -1164,7 +1164,7 @@ class MySkydiveApp:
         hbox = self._group_box("Recent actions")
         h_top = tk.Frame(hbox, bg=CARD_BG)
         h_top.pack(fill="x", pady=(0, 6))
-        tk.Label(h_top, text="Last actions MySkydive ran on your PC.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left")
+        tk.Label(h_top, text="Last actions Friday ran on your PC.", fg=FG_MUTED, bg=CARD_BG, font=("Segoe UI", 8), anchor="w").pack(side="left")
         self._rounded_button(h_top, "Clear", lambda: (clear_history(), self._refresh_history_list()), width=64, height=26).pack(side="right", padx=(6, 0))
         self._rounded_button(h_top, "Refresh", self._refresh_history_list, width=72, height=26).pack(side="right")
         self._history_frame = tk.Frame(hbox, bg=CARD_BG)
@@ -1212,7 +1212,7 @@ class MySkydiveApp:
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
             if not p.exists():
-                p.write_text("MySkydive log — no errors recorded yet.\n", encoding="utf-8")
+                p.write_text("Friday log — no errors recorded yet.\n", encoding="utf-8")
             os.startfile(str(p))
         except Exception as exc:
             self.status_var.set(f"Could not open log: {str(exc)[:40]}")
@@ -1382,7 +1382,7 @@ class MySkydiveApp:
         )
         msg = (
             f"Before anything is captured or sent:\n\n"
-            f"My Skydive will stream {scope}, your request text, and real-time microphone audio "
+            f"Friday will stream {scope}, your request text, and real-time microphone audio "
             f"to:\n\n    {self.settings.provider_label()}\n"
             f"    Model: gemini-4-live (Real-time)\n\n"
             "Do you agree to continue?"
@@ -1396,10 +1396,10 @@ class MySkydiveApp:
     def _refresh_start_button(self) -> None:
         if self._active:
             self.start_btn.itemconfigure(self._start_btn_bg, image=self._start_btn_img_end)
-            self.start_btn.itemconfigure(self._start_btn_txt, text="■  End My Skydive")
+            self.start_btn.itemconfigure(self._start_btn_txt, text="■  End Friday")
         else:
             self.start_btn.itemconfigure(self._start_btn_bg, image=self._start_btn_img_on)
-            self.start_btn.itemconfigure(self._start_btn_txt, text="▶  Start My Skydive")
+            self.start_btn.itemconfigure(self._start_btn_txt, text="▶  Start Friday")
 
     def toggle_session(self) -> None:
         if self._active:

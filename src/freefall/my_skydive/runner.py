@@ -126,7 +126,7 @@ def build_profile_block(settings: AppSettings) -> str:
 
 def build_system_prompt(settings: AppSettings) -> str:
     base = (
-        "You are MySkydive, a helpful Windows desktop assistant. "
+        "You are Friday, a helpful Windows desktop assistant. "
         "Keep answers concise, clear, and safe."
     )
     if settings.mode == "show_me":
@@ -146,7 +146,7 @@ def build_system_prompt(settings: AppSettings) -> str:
     else:
         base += (
             "\n\nMODE: DO IT FOR ME. "
-            "Ignore the small dark 'My Skydive' floating bar near the top center of the screen. "
+            "Ignore the small dark 'Friday' floating bar near the top center of the screen. "
             "You control the Windows desktop using a 0-1000 normalized coordinate grid "
             "(x=0 left, x=1000 right, y=0 top, y=1000 bottom). "
             "Output ONLY the next safe command line(s), one per line:\n"

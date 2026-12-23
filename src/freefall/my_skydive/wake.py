@@ -20,7 +20,7 @@ $ErrorActionPreference = "SilentlyContinue"
 Add-Type -AssemblyName System.Speech
 $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
 $choices = New-Object System.Speech.Recognition.Choices
-$choices.Add([string[]]@("hey skydive", "ok skydive", "wake up skydive"))
+$choices.Add([string[]]@("hey friday", "ok friday", "wake up friday"))
 $gb = New-Object System.Speech.Recognition.GrammarBuilder($choices)
 $grammar = New-Object System.Speech.Recognition.Grammar($gb)
 $engine.LoadGrammar($grammar)

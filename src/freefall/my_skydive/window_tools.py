@@ -184,10 +184,10 @@ def save_screenshot_png(output_dir: Path | None = None) -> tuple[bool, str]:
         import mss
         from PIL import Image
 
-        folder = output_dir or (Path.home() / "Pictures" / "MySkydive")
+        folder = output_dir or (Path.home() / "Pictures" / "Friday")
         folder.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-        out_path = folder / f"MySkydive_{stamp}.png"
+        out_path = folder / f"Friday_{stamp}.png"
         with mss.mss() as sct:
             mon = get_active_monitor_rect() or (sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0])
             raw = sct.grab(mon)
@@ -220,7 +220,7 @@ def _find_target_hwnd(target: str) -> int:
         buf = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(hwnd, buf, length + 1)
         title = buf.value.strip().lower()
-        if not title or "myskydive" in title or "my skydive" in title:
+        if not title or "friday" in title or "myskydive" in title or "my skydive" in title:
             return True
         if any(h in title for h in hints):
             matched.append(int(hwnd))
