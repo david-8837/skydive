@@ -93,6 +93,7 @@ function Find-BestElement([System.Windows.Automation.AutomationElement]$Root, [s
                 if ($score -gt $bestScore) {
                     $bestScore = $score
                     $best = @{
+                        el = $el
                         name = $name
                         cx = $rect.Left + ($rect.Width / 2.0)
                         cy = $rect.Top + ($rect.Height / 2.0)
@@ -236,7 +237,17 @@ while ($true) {
             if ($found) {
                 $nx = [math]::Max(0, [math]::Min(1000, ($found.cx / [math]::Max(1, $sw)) * 1000.0))
                 $ny = [math]::Max(0, [math]::Min(1000, ($found.cy / [math]::Max(1, $sh)) * 1000.0))
-                $resp = @{ ok = $true; x = [math]::Round($nx, 1); y = [math]::Round($ny, 1); name = $found.name; score = $found.score } | ConvertTo-Json -Compress
+                $invoked = $false
+                if ($req.op -eq "invoke" -and $found.el) {
+                    try {
+                        $pat = $null
+                        if ($found.el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+                            ([System.Windows.Automation.InvokePattern]$pat).Invoke()
+                            $invoked = $true
+                        }
+                    } catch {}
+                }
+                $resp = @{ ok = $true; invoked = $invoked; x = [math]::Round($nx, 1); y = [math]::Round($ny, 1); name = $found.name; score = $found.score } | ConvertTo-Json -Compress
             } else {
                 $resp = '{"ok":false}'
             }
@@ -365,6 +376,37 @@ class PersistentUIAWorker:
         except Exception:
             pass
 
+    def invoke(self, query: str, screen_w: int = 1920, screen_h: int = 1080) -> tuple[bool, float, float, str] | None:
+        """Jiwa-style native UIA InvokePattern.Invoke() by element name (returns None if unavailable)."""
+        q = (query or "").strip()
+        if not q or sys.platform != "win32":
+            return None
+        with self._lock:
+            if not self._ensure_started():
+                return None
+            if not self._proc or not self._proc.stdin or not self._proc.stdout:
+                return None
+            try:
+                payload = json.dumps({
+                    "op": "invoke",
+                    "query": q,
+                    "screen_w": int(screen_w),
+                    "screen_h": int(screen_h),
+                })
+                self._proc.stdin.write(payload + "\n")
+                self._proc.stdin.flush()
+                line = _readline_with_timeout(self._proc, UIA_QUERY_TIMEOUT_S)
+                if not line:
+                    self._stop_locked()
+                    return None
+                data = json.loads(line.strip())
+                if data.get("ok"):
+                    return (bool(data.get("invoked")), float(data["x"]), float(data["y"]), str(data.get("name", q)))
+                return None
+            except Exception:
+                self._stop_locked()
+                return None
+
     def stop(self) -> None:
         with self._lock:
             self._stop_locked()
@@ -424,3 +466,21 @@ def list_interactive_elements(
 ) -> list[dict]:
     """List visible clickable elements in the foreground window for the numbered overlay."""
     return _SHARED_WORKER.list_elements(screen_w=screen_w, screen_h=screen_h, max_items=max_items)
+
+
+def invoke_element(
+    query: str,
+    screen_w: int = 1920,
+    screen_h: int = 1080,
+) -> tuple[bool, float, float, str] | None:
+    """Try Jiwa-style native UIA InvokePattern.Invoke() first (returns (invoked, x, y, name) or None)."""
+    raw = (query or "").strip()
+    if not raw:
+        return None
+    hit = _SHARED_WORKER.invoke(raw, screen_w=screen_w, screen_h=screen_h)
+    if hit is not None:
+        return hit
+    cleaned = clean_uia_target(raw)
+    if cleaned and cleaned.lower() != raw.lower():
+        return _SHARED_WORKER.invoke(cleaned, screen_w=screen_w, screen_h=screen_h)
+    return None

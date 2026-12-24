@@ -843,7 +843,8 @@ class MySkydiveApp:
         self._option_cards(
             "stream", self.stream_var,
             [
-                ("live", "🎙", "Live Voice & Screen", "Fast real-time streaming via Gemini Live."),
+                ("live", "🎙", "Live Voice & Screen", "Friday default: 130 hidden numbers + green cursor."),
+                ("jiwa", "⚡", "Jiwa Click Engine", "Native InvokePattern, unchanged-frame skip & strict guard."),
                 ("screenshot", "🖼", "Screenshot Fallback", "Step-by-step screenshots for any provider."),
             ],
         )

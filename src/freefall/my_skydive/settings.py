@@ -33,7 +33,7 @@ VOICE_LABELS: dict[str, str] = {
 }
 VOICE_FROM_LABEL: dict[str, str] = {v: k for k, v in VOICE_LABELS.items()}
 VALID_MODES = ("do_it", "show_me")
-VALID_STREAM_MODES = ("screenshot", "live")
+VALID_STREAM_MODES = ("screenshot", "live", "jiwa")
 
 PROVIDER_ENV_VARS: dict[str, tuple[str, ...]] = {
     "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),

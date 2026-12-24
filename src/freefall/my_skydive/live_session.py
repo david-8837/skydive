@@ -68,7 +68,7 @@ from .sketches import AVAILABLE_SKETCHES, build_sketch
 from .sounds import play_cue
 from .system_controls import get_system_info, media_control, open_quick_setting, set_brightness, set_volume
 from .timers import TimerManager
-from .uia_helper import find_element_center, list_interactive_elements, stop_uia, warm_up_uia
+from .uia_helper import find_element_center, invoke_element, list_interactive_elements, stop_uia, warm_up_uia
 from .voice import resolve_input_device
 from .zoom_refine import capture_diff_thumb, compute_screen_change, refine_click_with_zoom
 from .window_tools import (
@@ -1151,8 +1151,30 @@ class RealTimeLiveSession:
                     "click_method": "missing_target",
                     "result": "I need the visible name or a clear description of what to click so I can verify its exact position.",
                 }
+            # Jiwa Click Engine mode: try native UIA InvokePattern.Invoke() FIRST!
+            if target_desc and self.settings.stream_mode == "jiwa":
+                inv = invoke_element(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
+                if inv is not None:
+                    invoked, ix, iy, matched_name = inv
+                    if invoked:
+                        if self.on_cursor:
+                            sx, sy = norm_to_screen(ix, iy, self.screen_w, self.screen_h)
+                            self.on_cursor(sx, sy, "click")
+                            if self.on_cursor_return:
+                                self.on_cursor_return()
+                        time.sleep(0.22)
+                        self._force_frame.set()
+                        return {
+                            "ok": True,
+                            "click_method": "jiwa_invoke",
+                            "result": f"Invoked '{matched_name}'.",
+                        }
+                    # Control found via UIA but doesn't support InvokePattern -> click exact center!
+                    x, y = ix, iy
+                    used_uia_full_screen = True
+                    click_method = "uia"
             # 0) Check fresh hidden numbered marks first (always use exact mark when 1 matches; ask if >1!)
-            if target_desc:
+            if target_desc and click_method == "vision":
                 matches = find_matching_marks(target_desc, self._hidden_marks.all())
                 if len(matches) == 1:
                     x, y = matches[0].x, matches[0].y
@@ -1168,7 +1190,7 @@ class RealTimeLiveSession:
                         "result": format_ambiguous_question(target_desc, matches),
                     }
             # 1) Windows UI Automation fallback (Per-Monitor DPI-aware v2, filler-word cleanup, password-safe)
-            if target_desc and click_method != "hidden_mark":
+            if target_desc and click_method == "vision":
                 uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
                 if uia_hit is not None:
                     x, y, _matched = uia_hit
@@ -1357,6 +1379,14 @@ class RealTimeLiveSession:
                 "RETRY RULE: After every action check screen_changed. Retry at most twice ONLY when can_retry=true; NEVER retry send, delete, or payment actions. If stop_and_tell_user=true, stop and tell the user in plain words. "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
+                + (
+                    "JIWA CLICK ENGINE MODE: You are using Jiwa's native Windows UI Automation InvokePattern engine "
+                    "with active-window state summaries and unchanged-frame skipping. Prefer click_at with exact visible "
+                    "control names (e.g. target='Search', target='Play') so InvokePattern clicks them directly by handle. "
+                    "Never repeat an input that did not change the screen; inspect the updated state first. "
+                    if self.settings.stream_mode == "jiwa"
+                    else ""
+                )
                 + mode_guidance
                 + (f"\n\n{profile_block}" if profile_block else "")
                 + (f"\n\n{memories_block}" if memories_block else "")
@@ -1475,6 +1505,7 @@ class RealTimeLiveSession:
                         async def send_screen_loop():
                             last_sent = 0.0
                             last_marks_refresh = 0.0
+                            last_jiwa_thumb = None
                             while not self._stop_event.is_set():
                                 await asyncio.sleep(0.2)
                                 if self._paused.is_set():
@@ -1486,6 +1517,17 @@ class RealTimeLiveSession:
                                 self._force_frame.clear()
                                 last_sent = now
                                 try:
+                                    # Jiwa mode: skip re-uploading unchanged frames to save speed & quota.
+                                    if self.settings.stream_mode == "jiwa" and not forced:
+                                        cur_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
+                                        if last_jiwa_thumb is not None and cur_thumb is not None:
+                                            changed, _d = compute_screen_change(last_jiwa_thumb, cur_thumb)
+                                            if not changed:
+                                                await ws.send(json.dumps({
+                                                    "realtimeInput": {"text": "Fresh screenshot is unchanged."}
+                                                }))
+                                                continue
+                                        last_jiwa_thumb = cur_thumb
                                     if (now - last_marks_refresh) >= MARKS_REFRESH_INTERVAL_S:
                                         last_marks_refresh = now
                                         try:
@@ -1514,6 +1556,12 @@ class RealTimeLiveSession:
                                         }
                                     }
                                     await ws.send(json.dumps(msg))
+                                    if self.settings.stream_mode == "jiwa":
+                                        win_title = get_active_window_title()
+                                        if win_title:
+                                            await ws.send(json.dumps({
+                                                "realtimeInput": {"text": f"[Desktop] Active window: '{win_title}'"}
+                                            }))
                                 except Exception as exc:
                                     log_error("live_capture", exc)
 

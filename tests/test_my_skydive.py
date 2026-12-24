@@ -830,6 +830,27 @@ def test_pc_tools_and_voice_preview_safety(monkeypatch, tmp_path):
     preview_voice_async("Aoede", on_done=lambda ok, m: done_args.append((ok, m)))
     assert done_args and done_args[0][0] is False
 
+
+def test_jiwa_click_engine_mode_and_invoke(monkeypatch):
+    from freefall.my_skydive import live_session
+
+    assert AppSettings(stream_mode="jiwa").normalized().stream_mode == "jiwa"
+    cursors = []
+    monkeypatch.setattr(live_session, "invoke_element", lambda q, **_kw: (True, 500.0, 200.0, q))
+    monkeypatch.setattr(live_session.time, "sleep", lambda _s: None)
+    sess = live_session.RealTimeLiveSession(
+        AppSettings(mode="do_it", stream_mode="jiwa"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        on_cursor=lambda x, y, k: cursors.append((x, y, k)),
+        api_key="test",
+    )
+    res = sess._execute_tool_call("click_at", {"x": 500, "y": 200, "target": "Search"})
+    assert res["ok"] is True and res["click_method"] == "jiwa_invoke"
+    assert "Invoked 'Search'" in res["result"]
+    assert len(cursors) == 1
+
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
     from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta
