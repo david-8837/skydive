@@ -844,7 +844,7 @@ class MySkydiveApp:
             "stream", self.stream_var,
             [
                 ("live", "🎙", "Live Voice & Screen", "Friday default: 130 hidden numbers + green cursor."),
-                ("jiwa", "⚡", "Jiwa Click Engine", "Native InvokePattern, unchanged-frame skip & strict guard."),
+                ("jiwa", "⚡", "Jiwa Click Engine", "Pure original: InvokePattern + direct DPI click (no numbers/zoom)."),
                 ("screenshot", "🖼", "Screenshot Fallback", "Step-by-step screenshots for any provider."),
             ],
         )

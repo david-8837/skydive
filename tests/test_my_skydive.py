@@ -851,6 +851,13 @@ def test_jiwa_click_engine_mode_and_invoke(monkeypatch):
     assert "Invoked 'Search'" in res["result"]
     assert len(cursors) == 1
 
+    # Pure Jiwa fallback: when InvokePattern/UIA misses, click directly at (x, y) — NO hidden marks or zoom refine!
+    monkeypatch.setattr(live_session, "invoke_element", lambda *_a, **_kw: None)
+    monkeypatch.setattr(live_session, "execute_actions", lambda ops, **_kw: (1, "Ran click (1 step).", False))
+    monkeypatch.setattr(live_session, "refine_click_with_zoom", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("zoom_refine must NOT run in jiwa mode")))
+    res_direct = sess._execute_tool_call("click_at", {"x": 420, "y": 310, "target": "Play"})
+    assert res_direct["ok"] is True and res_direct["click_method"] == "jiwa_direct"
+
 def test_volume_and_brightness_controls_and_safety():
     from freefall.my_skydive.live_session import RealTimeLiveSession, build_live_tools
     from freefall.my_skydive.system_controls import clamp_percent, resolve_step_delta

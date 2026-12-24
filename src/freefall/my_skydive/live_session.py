@@ -1151,9 +1151,12 @@ class RealTimeLiveSession:
                     "click_method": "missing_target",
                     "result": "I need the visible name or a clear description of what to click so I can verify its exact position.",
                 }
-            # Jiwa Click Engine mode: try native UIA InvokePattern.Invoke() FIRST!
-            if target_desc and self.settings.stream_mode == "jiwa":
-                inv = invoke_element(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
+            # Pure original Jiwa Click Engine mode:
+            # 1) Native UIA InvokePattern.Invoke() by element name
+            # 2) Direct DPI-aware physical click at (ix, iy) or model (x, y)
+            # No hidden Set-of-Mark numbers, no zoom_refine, no extra Friday layers.
+            if self.settings.stream_mode == "jiwa":
+                inv = invoke_element(target_desc, screen_w=self.screen_w, screen_h=self.screen_h) if target_desc else None
                 if inv is not None:
                     invoked, ix, iy, matched_name = inv
                     if invoked:
@@ -1169,69 +1172,75 @@ class RealTimeLiveSession:
                             "click_method": "jiwa_invoke",
                             "result": f"Invoked '{matched_name}'.",
                         }
-                    # Control found via UIA but doesn't support InvokePattern -> click exact center!
                     x, y = ix, iy
                     used_uia_full_screen = True
-                    click_method = "uia"
-            # 0) Check fresh hidden numbered marks first (always use exact mark when 1 matches; ask if >1!)
-            if target_desc and click_method == "vision":
-                matches = find_matching_marks(target_desc, self._hidden_marks.all())
-                if len(matches) == 1:
-                    x, y = matches[0].x, matches[0].y
-                    used_uia_full_screen = True
-                    click_method = "hidden_mark"
-                elif len(matches) > 1:
-                    return {
-                        "ok": False,
-                        "ambiguous": True,
-                        "needs_user_help": True,
-                        "click_method": "ambiguous",
-                        "options": [m.name for m in matches[:4]],
-                        "result": format_ambiguous_question(target_desc, matches),
-                    }
-            # 1) Windows UI Automation fallback (Per-Monitor DPI-aware v2, filler-word cleanup, password-safe)
-            if target_desc and click_method == "vision":
-                uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
-                if uia_hit is not None:
-                    x, y, _matched = uia_hit
-                    used_uia_full_screen = True
-                    click_method = "uia"
-                elif self._api_key:
-                    # 2) Zoomed second look: 1:1 320x320 physical crop around initial guess
-                    ox = cap_rect_hint["left"] if cap_rect_hint else 0
-                    oy = cap_rect_hint["top"] if cap_rect_hint else 0
-                    rw = cap_rect_hint["width"] if cap_rect_hint else self.screen_w
-                    rh = cap_rect_hint["height"] if cap_rect_hint else self.screen_h
-                    guess_sx, guess_sy = norm_to_screen(x, y, rw, rh, origin_x=ox, origin_y=oy)
-                    ref_sx, ref_sy, refined = refine_click_with_zoom(
-                        guess_sx, guess_sy, target_desc, self._api_key,
-                        screen_w=rw, screen_h=rh, origin_x=ox, origin_y=oy,
-                    )
-                    if refined:
-                        x = ((ref_sx - ox) / max(1, rw - 1)) * 1000.0
-                        y = ((ref_sy - oy) / max(1, rh - 1)) * 1000.0
-                        click_method = "zoom_refine"
+                    click_method = "jiwa_uia"
+                else:
+                    click_method = "jiwa_direct"
+                btn = str(args.get("button", "left")).lower()
+                kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
+                ops.append(ActionOp(kind=kind, x=x, y=y))
+            else:
+                # Friday Live mode: hidden Set-of-Mark numbers -> UIA -> 320x320 zoom refine.
+                # 0) Check fresh hidden numbered marks first (always use exact mark when 1 matches; ask if >1!)
+                if target_desc:
+                    matches = find_matching_marks(target_desc, self._hidden_marks.all())
+                    if len(matches) == 1:
+                        x, y = matches[0].x, matches[0].y
+                        used_uia_full_screen = True
+                        click_method = "hidden_mark"
+                    elif len(matches) > 1:
+                        return {
+                            "ok": False,
+                            "ambiguous": True,
+                            "needs_user_help": True,
+                            "click_method": "ambiguous",
+                            "options": [m.name for m in matches[:4]],
+                            "result": format_ambiguous_question(target_desc, matches),
+                        }
+                # 1) Windows UI Automation fallback (Per-Monitor DPI-aware v2, filler-word cleanup, password-safe)
+                if target_desc and click_method == "vision":
+                    uia_hit = find_element_center(target_desc, screen_w=self.screen_w, screen_h=self.screen_h)
+                    if uia_hit is not None:
+                        x, y, _matched = uia_hit
+                        used_uia_full_screen = True
+                        click_method = "uia"
+                    elif self._api_key:
+                        # 2) Zoomed second look: 1:1 320x320 physical crop around initial guess
+                        ox = cap_rect_hint["left"] if cap_rect_hint else 0
+                        oy = cap_rect_hint["top"] if cap_rect_hint else 0
+                        rw = cap_rect_hint["width"] if cap_rect_hint else self.screen_w
+                        rh = cap_rect_hint["height"] if cap_rect_hint else self.screen_h
+                        guess_sx, guess_sy = norm_to_screen(x, y, rw, rh, origin_x=ox, origin_y=oy)
+                        ref_sx, ref_sy, refined = refine_click_with_zoom(
+                            guess_sx, guess_sy, target_desc, self._api_key,
+                            screen_w=rw, screen_h=rh, origin_x=ox, origin_y=oy,
+                        )
+                        if refined:
+                            x = ((ref_sx - ox) / max(1, rw - 1)) * 1000.0
+                            y = ((ref_sy - oy) / max(1, rh - 1)) * 1000.0
+                            click_method = "zoom_refine"
+                        else:
+                            # Neither UIA nor zoomed second look confirmed the target -> ASK instead of guessing!
+                            return {
+                                "ok": False,
+                                "needs_user_help": True,
+                                "click_method": "unsure",
+                                "result": (
+                                    f"I'm not sure where '{target_desc}' is on the current screen. "
+                                    "If the app is not open yet, call open_start_menu() first."
+                                ),
+                            }
                     else:
-                        # Neither UIA nor zoomed second look confirmed the target -> ASK instead of guessing!
                         return {
                             "ok": False,
                             "needs_user_help": True,
                             "click_method": "unsure",
-                            "result": (
-                                f"I'm not sure where '{target_desc}' is on the current screen. "
-                                "If the app is not open yet, call open_start_menu() first."
-                            ),
+                            "result": f"I couldn't confirm '{target_desc}'. If it isn't open yet, call open_start_menu() first.",
                         }
-                else:
-                    return {
-                        "ok": False,
-                        "needs_user_help": True,
-                        "click_method": "unsure",
-                        "result": f"I couldn't confirm '{target_desc}'. If it isn't open yet, call open_start_menu() first.",
-                    }
-            btn = str(args.get("button", "left")).lower()
-            kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
-            ops.append(ActionOp(kind=kind, x=x, y=y))
+                btn = str(args.get("button", "left")).lower()
+                kind = "double" if btn == "double" else ("right" if btn == "right" else "click")
+                ops.append(ActionOp(kind=kind, x=x, y=y))
         elif name == "type_text":
             txt = str(args.get("text", ""))
             reason = requires_confirmation(txt)
@@ -1286,15 +1295,16 @@ class RealTimeLiveSession:
         self._pending_text = asyncio.Queue()
         audio_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=40)
 
-        # Give the model a private numbered map of the current screen from its
-        # first frame. The labels are painted only onto the JPEG sent to Gemini.
-        try:
-            raw_items = await asyncio.to_thread(
-                list_interactive_elements, self.screen_w, self.screen_h, 130
-            )
-            self._hidden_marks.replace(raw_items)
-        except Exception as exc:
-            log_error("initial_hidden_marks", exc)
+        # Give the model a private numbered map of the current screen in Friday Live mode only
+        # (pure Jiwa Click Engine mode uses clean raw screenshots + InvokePattern + direct click).
+        if self.settings.stream_mode != "jiwa":
+            try:
+                raw_items = await asyncio.to_thread(
+                    list_interactive_elements, self.screen_w, self.screen_h, 130
+                )
+                self._hidden_marks.replace(raw_items)
+            except Exception as exc:
+                log_error("initial_hidden_marks", exc)
 
         ws_url = build_ws_url(DEFAULT_BASE_URL)
         headers = {"x-goog-api-key": self._api_key}
@@ -1528,7 +1538,7 @@ class RealTimeLiveSession:
                                                 }))
                                                 continue
                                         last_jiwa_thumb = cur_thumb
-                                    if (now - last_marks_refresh) >= MARKS_REFRESH_INTERVAL_S:
+                                    if self.settings.stream_mode != "jiwa" and (now - last_marks_refresh) >= MARKS_REFRESH_INTERVAL_S:
                                         last_marks_refresh = now
                                         try:
                                             fresh_items = await asyncio.to_thread(
@@ -1544,9 +1554,10 @@ class RealTimeLiveSession:
                                         78,
                                         private_app=self.settings.private_app,
                                     )
-                                    marks_now = self._hidden_marks.all()
-                                    if marks_now:
-                                        frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
+                                    if self.settings.stream_mode != "jiwa":
+                                        marks_now = self._hidden_marks.all()
+                                        if marks_now:
+                                            frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
                                     msg = {
                                         "realtimeInput": {
                                             "video": {
@@ -1581,10 +1592,11 @@ class RealTimeLiveSession:
                                         78,
                                         private_app=self.settings.private_app,
                                     )
-                                    # Refresh hidden marks & annotate ONLY the copy sent to Gemini
-                                    marks_now = self._hidden_marks.all()
-                                    if marks_now:
-                                        frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
+                                    # Pure Jiwa mode sends raw clean screenshots (no hidden numbers)
+                                    if self.settings.stream_mode != "jiwa":
+                                        marks_now = self._hidden_marks.all()
+                                        if marks_now:
+                                            frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
                                     parts.append(
                                         {
                                             "inlineData": {
