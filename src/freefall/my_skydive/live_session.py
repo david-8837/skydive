@@ -1327,11 +1327,21 @@ class RealTimeLiveSession:
             else (
                 "You are in SMART DO + TEACH mode (both abilities combined automatically)! "
                 "A) WHEN THE USER ASKS TO DO SOMETHING ('open...', 'click...', 'search...', 'play...', 'pause...', 'turn on...', etc.): "
-                "use your real hands via your tools (open_exact_app, click_mark, type_text, press_key, scroll_screen, etc.) and complete the task. "
+                "use your real hands via your tools (open_exact_app, "
+                + ("click_at, " if self.settings.stream_mode == "jiwa" else "click_mark, ")
+                + "type_text, press_key, scroll_screen, etc.) and complete the task. "
                 "B) WHEN THE USER ASKS TO TEACH OR SHOW HOW ('show me how...', 'teach me...', 'how do I...', 'where is...', 'guide me...', 'point to...'): "
                 "DO NOT click, type, or open apps for them! Instead, draw clear visual guidance right on their screen using draw_mark (arrow, box, circle, and short text note labels like 'Click here' or 'Step 1: Search here'). "
                 "After drawing the step, briefly tell the user what to click next. When they do it or ask for the next step, call clear_marks and draw the next step on the fresh screen! "
-                "VISIBLE CURSOR RULE: For on-screen buttons, tabs, menus, links, text fields, and desktop icons, use click_mark whenever the target has a hidden number badge in your screenshot. Those badges are private to you and are never shown on the user's actual screen. click_mark still moves the green AI cursor visibly to the target before clicking. Use click_at only when no matching hidden badge is present. Do not replace visible pointer movement with a hidden action. After clicking a field, use type_text for its contents; use keyboard shortcuts when the user asks for them or they are clearly the right tool. "
+                + (
+                    "VISIBLE CURSOR RULE (JIWA MODE): For on-screen buttons, tabs, menus, links, text fields, and desktop icons, "
+                    "ALWAYS call click_at(x, y, target='<exact visible name>') so Jiwa's native UIA InvokePattern clicks it directly by handle "
+                    "or falls back to a direct DPI-aware physical click. Do NOT call click_mark in this mode. "
+                    if self.settings.stream_mode == "jiwa"
+                    else
+                    "VISIBLE CURSOR RULE: For on-screen buttons, tabs, menus, links, text fields, and desktop icons, use click_mark whenever the target has a hidden number badge in your screenshot. Those badges are private to you and are never shown on the user's actual screen. click_mark still moves the green AI cursor visibly to the target before clicking. Use click_at only when no matching hidden badge is present. Do not replace visible pointer movement with a hidden action. "
+                )
+                + "After clicking a field, use type_text for its contents; use keyboard shortcuts when the user asks for them or they are clearly the right tool. "
                 "IMPORTANT ACCURACY RULE: Every click_at call MUST include target with the exact visible label or a clear description of the control/icon. Never call click_at with coordinates alone and never guess coordinates of an app you just opened. "
                 "Wait until you see the updated screen image, then aim click_at(x, y) at the EXACT center "
                 "of the target icon, profile card, or text box using a 0-1000 normalized grid "
@@ -1382,21 +1392,22 @@ class RealTimeLiveSession:
                 "Only use draw_path for custom shapes not in draw_sketch. Never pretend a single circle is a smiley face. "
                 "When the user asks to change volume or brightness (up, down, a little, a lot, mute, or an exact percentage like 'volume 30%'), call set_volume or set_brightness immediately. "
                 "Use media_control for play/pause/next/previous track; video_player_control for skip 10s/30s, fullscreen, mute video, captions, theater, or speed; set_dark_mode for dark/light mode; open_file_or_folder for Downloads/Documents/latest screenshot/files; pc_power_action for lock/sleep/empty recycle bin/screenshot_open; read_selected_text when the user asks to summarize/translate/fix highlighted text; system_info for battery/time; quick_setting for Wi-Fi/Bluetooth/Night light/Display/Sound/Lock; read_clipboard/copy_to_clipboard for copied text; and set_timer/cancel_timers for timers and reminders. "
-                "If a target button or icon is very small or dense, use click_mark(mark_id) from your private numbered screenshot copy automatically. Only ask the user in plain words if two visible items truly match the same name. "
-                "HIDDEN SET-OF-MARK RULE (SILENT): Screenshots sent to you contain tiny numbered green badges added ONLY on your copy (the user cannot see them). Inside apps, menus, and search results, ALWAYS use click_mark(mark_id) automatically to click controls. NEVER call show_numbers, NEVER ask the user to use numbers, NEVER tell the user you are using numbers, and NEVER mention, read aloud, or refer to any hidden mark number in voice, chat, or on screen. Just silently click and complete the task. "
-                "NATURAL SPEECH & AMBIGUITY: If the user says 'click that button' or 'open that', use our conversation and the provided mouse position context. "
+                + (
+                    "JIWA CLICK ENGINE MODE: You are using Jiwa's pure native Windows UI Automation InvokePattern engine "
+                    "with direct DPI-aware physical click fallback. There are NO hidden number badges in this mode. "
+                    "Prefer click_at with exact visible control names (e.g. target='Search', target='Play') so "
+                    "InvokePattern clicks them directly by handle. Do NOT call click_mark or show_numbers. "
+                    "Never repeat an input that did not change the screen; inspect the updated state first. "
+                    if self.settings.stream_mode == "jiwa"
+                    else
+                    "If a target button or icon is very small or dense, use click_mark(mark_id) from your private numbered screenshot copy automatically. Only ask the user in plain words if two visible items truly match the same name. "
+                    "HIDDEN SET-OF-MARK RULE (SILENT): Screenshots sent to you contain tiny numbered green badges added ONLY on your copy (the user cannot see them). Inside apps, menus, and search results, ALWAYS use click_mark(mark_id) automatically to click controls. NEVER call show_numbers, NEVER ask the user to use numbers, NEVER tell the user you are using numbers, and NEVER mention, read aloud, or refer to any hidden mark number in voice, chat, or on screen. Just silently click and complete the task. "
+                )
+                + "NATURAL SPEECH & AMBIGUITY: If the user says 'click that button' or 'open that', use our conversation and the provided mouse position context. "
                 "If more than one item matches, ask the user in plain words (e.g. 'the top-left Save or bottom-right Save?'). "
                 "RETRY RULE: After every action check screen_changed. Retry at most twice ONLY when can_retry=true; NEVER retry send, delete, or payment actions. If stop_and_tell_user=true, stop and tell the user in plain words. "
                 "Whenever the user shares personal info like their name, preferences, or says 'remember this', "
                 "ALWAYS call remember_fact(fact, category) right away so you remember it permanently across sessions. "
-                + (
-                    "JIWA CLICK ENGINE MODE: You are using Jiwa's native Windows UI Automation InvokePattern engine "
-                    "with active-window state summaries and unchanged-frame skipping. Prefer click_at with exact visible "
-                    "control names (e.g. target='Search', target='Play') so InvokePattern clicks them directly by handle. "
-                    "Never repeat an input that did not change the screen; inspect the updated state first. "
-                    if self.settings.stream_mode == "jiwa"
-                    else ""
-                )
                 + mode_guidance
                 + (f"\n\n{profile_block}" if profile_block else "")
                 + (f"\n\n{memories_block}" if memories_block else "")
@@ -1512,10 +1523,13 @@ class RealTimeLiveSession:
                                 }
                                 await ws.send(json.dumps(msg))
 
+                        is_speaking = False
+
                         async def send_screen_loop():
                             last_sent = 0.0
                             last_marks_refresh = 0.0
                             last_jiwa_thumb = None
+                            last_win_title = ""
                             while not self._stop_event.is_set():
                                 await asyncio.sleep(0.2)
                                 if self._paused.is_set():
@@ -1527,15 +1541,13 @@ class RealTimeLiveSession:
                                 self._force_frame.clear()
                                 last_sent = now
                                 try:
-                                    # Jiwa mode: skip re-uploading unchanged frames to save speed & quota.
+                                    # Jiwa mode: silently skip re-uploading unchanged frames so we save
+                                    # bandwidth/quota WITHOUT interrupting the model's live speech turn.
                                     if self.settings.stream_mode == "jiwa" and not forced:
                                         cur_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
                                         if last_jiwa_thumb is not None and cur_thumb is not None:
                                             changed, _d = compute_screen_change(last_jiwa_thumb, cur_thumb)
                                             if not changed:
-                                                await ws.send(json.dumps({
-                                                    "realtimeInput": {"text": "Fresh screenshot is unchanged."}
-                                                }))
                                                 continue
                                         last_jiwa_thumb = cur_thumb
                                     if self.settings.stream_mode != "jiwa" and (now - last_marks_refresh) >= MARKS_REFRESH_INTERVAL_S:
@@ -1567,11 +1579,17 @@ class RealTimeLiveSession:
                                         }
                                     }
                                     await ws.send(json.dumps(msg))
-                                    if self.settings.stream_mode == "jiwa":
+                                    # Send active window title only when it actually changes AND the model
+                                    # is silent, using clientContent(turnComplete=False) so speech never glitches.
+                                    if self.settings.stream_mode == "jiwa" and not is_speaking:
                                         win_title = get_active_window_title()
-                                        if win_title:
+                                        if win_title and win_title != last_win_title:
+                                            last_win_title = win_title
                                             await ws.send(json.dumps({
-                                                "realtimeInput": {"text": f"[Desktop] Active window: '{win_title}'"}
+                                                "clientContent": {
+                                                    "turns": [{"role": "user", "parts": [{"text": f"[Desktop] Active window: '{win_title}'"}]}],
+                                                    "turnComplete": False,
+                                                }
                                             }))
                                 except Exception as exc:
                                     log_error("live_capture", exc)
@@ -1695,8 +1713,8 @@ class RealTimeLiveSession:
                                             action_key = f"{fname}:{str(fargs.get('target') or fargs.get('name') or fargs.get('mark_id') or '')[:40]}"
                                             retry_meta = self._retry_tracker.record_outcome(action_key, fname, fargs, action_ok)
                                             result.update(retry_meta)
-                                            if changed:
-                                                # Refresh hidden Set-of-Mark map after every real screen change
+                                            if changed and self.settings.stream_mode != "jiwa":
+                                                # Refresh hidden Set-of-Mark map after every real screen change (Live mode only)
                                                 fresh_items = await asyncio.to_thread(
                                                     list_interactive_elements, self.screen_w, self.screen_h, 130
                                                 )
@@ -1730,9 +1748,10 @@ class RealTimeLiveSession:
                                                 78,
                                                 private_app=self.settings.private_app,
                                             )
-                                            marks_now = self._hidden_marks.all()
-                                            if marks_now:
-                                                frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
+                                            if self.settings.stream_mode != "jiwa":
+                                                marks_now = self._hidden_marks.all()
+                                                if marks_now:
+                                                    frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
                                             await ws.send(json.dumps({
                                                 "realtimeInput": {
                                                     "video": {
@@ -1751,10 +1770,12 @@ class RealTimeLiveSession:
                                 if not sc:
                                     continue
 
+                                nonlocal is_speaking
                                 model_turn = sc.get("modelTurn") or {}
                                 for part in model_turn.get("parts") or []:
                                     inline = part.get("inlineData") or {}
                                     if inline.get("mimeType", "").startswith("audio/pcm") and inline.get("data"):
+                                        is_speaking = True
                                         if out_stream is not None and not self._paused.is_set():
                                             try:
                                                 pcm_out = base64.b64decode(inline["data"])
@@ -1792,6 +1813,7 @@ class RealTimeLiveSession:
                                         self.on_reply(clean_reply)
 
                                 if sc.get("interrupted"):
+                                    is_speaking = False
                                     turn_buf.clear()
                                     part_text_buf.clear()
                                     saw_out_transcript = False
@@ -1803,6 +1825,7 @@ class RealTimeLiveSession:
                                     self.on_status("Listening")
 
                                 if sc.get("turnComplete"):
+                                    is_speaking = False
                                     full = "".join(turn_buf if saw_out_transcript else part_text_buf).strip()
                                     turn_buf.clear()
                                     part_text_buf.clear()
@@ -1821,7 +1844,7 @@ class RealTimeLiveSession:
                             last_thumb = None
                             while not self._stop_event.is_set():
                                 await asyncio.sleep(2.5)
-                                if self._paused.is_set() or not self._task_active:
+                                if self._paused.is_set() or not self._task_active or is_speaking:
                                     last_thumb = None
                                     continue
                                 if (time.monotonic() - self._last_task_ts) > 12.0:
