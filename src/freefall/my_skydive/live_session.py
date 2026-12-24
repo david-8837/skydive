@@ -1505,6 +1505,16 @@ class RealTimeLiveSession:
                         play_cue("start", self.settings.sound_cues)
                         log_info("live", "Connected to Gemini Live session")
 
+                        ws_send_lock = asyncio.Lock()
+
+                        async def ws_send_json(payload: dict) -> None:
+                            async with ws_send_lock:
+                                await ws.send(json.dumps(payload))
+
+                        is_speaking = False
+                        tool_busy = False
+                        awaiting_reply_since = 0.0
+
                         async def send_mic_loop():
                             while not self._stop_event.is_set():
                                 try:
@@ -1521,15 +1531,12 @@ class RealTimeLiveSession:
                                         }
                                     }
                                 }
-                                await ws.send(json.dumps(msg))
-
-                        is_speaking = False
+                                await ws_send_json(msg)
 
                         async def send_screen_loop():
                             last_sent = 0.0
                             last_marks_refresh = 0.0
                             last_jiwa_thumb = None
-                            last_win_title = ""
                             while not self._stop_event.is_set():
                                 await asyncio.sleep(0.2)
                                 if self._paused.is_set():
@@ -1578,19 +1585,9 @@ class RealTimeLiveSession:
                                             }
                                         }
                                     }
-                                    await ws.send(json.dumps(msg))
-                                    # Send active window title only when it actually changes AND the model
-                                    # is silent, using clientContent(turnComplete=False) so speech never glitches.
-                                    if self.settings.stream_mode == "jiwa" and not is_speaking:
-                                        win_title = get_active_window_title()
-                                        if win_title and win_title != last_win_title:
-                                            last_win_title = win_title
-                                            await ws.send(json.dumps({
-                                                "clientContent": {
-                                                    "turns": [{"role": "user", "parts": [{"text": f"[Desktop] Active window: '{win_title}'"}]}],
-                                                    "turnComplete": False,
-                                                }
-                                            }))
+                                    await ws_send_json(msg)
+                                    # Active window title is sent in toolResponse['active_window'] rather
+                                    # than mid-turn clientContent(turnComplete=False), which can stall Gemini Live.
                                 except Exception as exc:
                                     log_error("live_capture", exc)
 
@@ -1644,9 +1641,10 @@ class RealTimeLiveSession:
                                         "turnComplete": True,
                                     }
                                 }
-                                await ws.send(json.dumps(msg))
+                                await ws_send_json(msg)
 
                         async def recv_loop():
+                            nonlocal is_speaking, tool_busy, awaiting_reply_since
                             turn_buf: list[str] = []
                             part_text_buf: list[str] = []
                             saw_out_transcript = False
@@ -1656,14 +1654,28 @@ class RealTimeLiveSession:
                                 try:
                                     raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
                                 except asyncio.TimeoutError:
+                                    if (
+                                        not tool_busy
+                                        and not is_speaking
+                                        and awaiting_reply_since > 0.0
+                                        and (time.monotonic() - awaiting_reply_since) > 4.0
+                                    ):
+                                        awaiting_reply_since = 0.0
+                                        if not self._paused.is_set():
+                                            self.on_status("Listening")
                                     continue
                                 if isinstance(raw, (bytes, bytearray)):
                                     raw = raw.decode("utf-8")
                                 data = json.loads(raw)
 
+                                if data.get("goAway"):
+                                    raise RuntimeError("Server requested reconnect (goAway)")
+
                                 # Handle real-time tool calls
                                 tc = data.get("toolCall")
                                 if tc and isinstance(tc, dict):
+                                    tool_busy = True
+                                    awaiting_reply_since = 0.0
                                     responses = []
                                     did_ui_action = False
                                     verify_tools = (
@@ -1675,102 +1687,107 @@ class RealTimeLiveSession:
                                         "wait_for_ui",
                                     )
                                     screen_action_seen = False
-                                    for call in tc.get("functionCalls") or []:
-                                        call_id = call.get("id", "")
-                                        fname = call.get("name", "")
-                                        fargs = call.get("args") or {}
-                                        if screen_action_seen and (fname in verify_tools or fname == "task_progress"):
-                                            responses.append({
-                                                "id": call_id,
-                                                "name": fname,
-                                                "response": {
-                                                    "ok": False,
-                                                    "deferred": True,
-                                                    "result": "This action was not run. Inspect the fresh screenshot and issue the next step now.",
-                                                },
-                                            })
-                                            continue
-                                        self.on_status(f"Doing: {fname}")
-                                        before_thumb = None
-                                        if fname in verify_tools:
-                                            # One screen action per tool batch: each following action must
-                                            # wait until the model has received a fresh frame.
-                                            screen_action_seen = True
-                                            before_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
-                                        result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
-                                        if fname in verify_tools and before_thumb is not None:
-                                            after_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
-                                            changed, delta = compute_screen_change(before_thumb, after_thumb)
-                                            result = dict(result)
-                                            result["screen_changed"] = changed
-                                            result["change_score"] = delta
-                                            result["verification"] = (
-                                                "Screen updated after action."
-                                                if changed
-                                                else "No visible screen change — the target may have missed or be still loading."
-                                            )
-                                            action_ok = bool(result.get("ok")) and (changed or fname == "wait_for_ui")
-                                            action_key = f"{fname}:{str(fargs.get('target') or fargs.get('name') or fargs.get('mark_id') or '')[:40]}"
-                                            retry_meta = self._retry_tracker.record_outcome(action_key, fname, fargs, action_ok)
-                                            result.update(retry_meta)
-                                            if changed and self.settings.stream_mode != "jiwa":
-                                                # Refresh hidden Set-of-Mark map after every real screen change (Live mode only)
-                                                fresh_items = await asyncio.to_thread(
-                                                    list_interactive_elements, self.screen_w, self.screen_h, 130
+                                    try:
+                                        for call in tc.get("functionCalls") or []:
+                                            call_id = call.get("id", "")
+                                            fname = call.get("name", "")
+                                            fargs = call.get("args") or {}
+                                            if screen_action_seen and (fname in verify_tools or fname == "task_progress"):
+                                                responses.append({
+                                                    "id": call_id,
+                                                    "name": fname,
+                                                    "response": {
+                                                        "ok": False,
+                                                        "deferred": True,
+                                                        "result": "This action was not run. Inspect the fresh screenshot and issue the next step now.",
+                                                    },
+                                                })
+                                                continue
+                                            self.on_status(f"Doing: {fname}")
+                                            before_thumb = None
+                                            if fname in verify_tools:
+                                                # One screen action per tool batch: each following action must
+                                                # wait until the model has received a fresh frame.
+                                                screen_action_seen = True
+                                                before_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
+                                            result = await asyncio.to_thread(self._execute_tool_call, fname, fargs)
+                                            if fname in verify_tools and before_thumb is not None:
+                                                after_thumb = await asyncio.to_thread(capture_diff_thumb, get_last_capture_rect())
+                                                changed, delta = compute_screen_change(before_thumb, after_thumb)
+                                                result = dict(result)
+                                                result["screen_changed"] = changed
+                                                result["change_score"] = delta
+                                                result["verification"] = (
+                                                    "Screen updated after action."
+                                                    if changed
+                                                    else "No visible screen change — the target may have missed or be still loading."
                                                 )
-                                                self._hidden_marks.replace(fresh_items)
-                                        if fname not in ("remember_fact", "forget_fact", "read_clipboard", "task_progress"):
-                                            detail = str(result.get("result") or result.get("error") or "")
-                                            if fname == "click_at" and fargs.get("target"):
-                                                detail = f"{fargs['target']}: {detail}"
-                                            elif fname == "click_mark" and fargs.get("mark_id") is not None:
-                                                detail = f"mark #{fargs['mark_id']}: {detail}"
-                                            elif fname == "press_key" and fargs.get("combo"):
-                                                detail = f"{fargs['combo']}: {detail}"
-                                            record_action(fname, detail, ok=bool(result.get("ok")))
-                                        if result.get("ok") and fname in verify_tools:
-                                            did_ui_action = True
-                                            self._task_active = True
-                                            self._last_task_ts = time.monotonic()
-                                            result = dict(result)
-                                            result.setdefault("active_window", get_active_window_title())
-                                            result["next_step_rule"] = (
-                                                "Step complete. Updated screen frame attached. "
-                                                "Check active_window and screen_changed, then execute the next remaining step if any."
-                                            )
-                                        responses.append({"id": call_id, "name": fname, "response": result})
-                                    # Push a fresh screen frame BEFORE toolResponse so Gemini immediately sees the new UI for step 2+!
-                                    if did_ui_action and not self._stop_event.is_set() and not self._paused.is_set():
-                                        try:
-                                            frame, _ms = await asyncio.to_thread(
-                                                capture_screen_jpeg,
-                                                1440,
-                                                78,
-                                                private_app=self.settings.private_app,
-                                            )
-                                            if self.settings.stream_mode != "jiwa":
-                                                marks_now = self._hidden_marks.all()
-                                                if marks_now:
-                                                    frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
-                                            await ws.send(json.dumps({
-                                                "realtimeInput": {
-                                                    "video": {
-                                                        "data": base64.b64encode(frame.jpeg).decode("ascii"),
-                                                        "mimeType": "image/jpeg",
+                                                action_ok = bool(result.get("ok")) and (changed or fname == "wait_for_ui")
+                                                action_key = f"{fname}:{str(fargs.get('target') or fargs.get('name') or fargs.get('mark_id') or '')[:40]}"
+                                                retry_meta = self._retry_tracker.record_outcome(action_key, fname, fargs, action_ok)
+                                                result.update(retry_meta)
+                                                if changed and self.settings.stream_mode != "jiwa":
+                                                    # Refresh hidden Set-of-Mark map after every real screen change (Live mode only)
+                                                    fresh_items = await asyncio.to_thread(
+                                                        list_interactive_elements, self.screen_w, self.screen_h, 130
+                                                    )
+                                                    self._hidden_marks.replace(fresh_items)
+                                            if fname not in ("remember_fact", "forget_fact", "read_clipboard", "task_progress"):
+                                                detail = str(result.get("result") or result.get("error") or "")
+                                                if fname == "click_at" and fargs.get("target"):
+                                                    detail = f"{fargs['target']}: {detail}"
+                                                elif fname == "click_mark" and fargs.get("mark_id") is not None:
+                                                    detail = f"mark #{fargs['mark_id']}: {detail}"
+                                                elif fname == "press_key" and fargs.get("combo"):
+                                                    detail = f"{fargs['combo']}: {detail}"
+                                                record_action(fname, detail, ok=bool(result.get("ok")))
+                                            if result.get("ok") and fname in verify_tools:
+                                                did_ui_action = True
+                                                self._task_active = True
+                                                self._last_task_ts = time.monotonic()
+                                                result = dict(result)
+                                                result.setdefault("active_window", get_active_window_title())
+                                                result["next_step_rule"] = (
+                                                    "Step complete. Updated screen frame attached. "
+                                                    "Check active_window and screen_changed, then execute the next remaining step if any."
+                                                )
+                                            responses.append({"id": call_id, "name": fname, "response": result})
+                                        # Push a fresh screen frame BEFORE toolResponse so Gemini immediately sees the new UI for step 2+!
+                                        if did_ui_action and not self._stop_event.is_set() and not self._paused.is_set():
+                                            try:
+                                                frame, _ms = await asyncio.to_thread(
+                                                    capture_screen_jpeg,
+                                                    1440,
+                                                    78,
+                                                    private_app=self.settings.private_app,
+                                                )
+                                                if self.settings.stream_mode != "jiwa":
+                                                    marks_now = self._hidden_marks.all()
+                                                    if marks_now:
+                                                        frame = await asyncio.to_thread(annotate_frame_with_marks, frame, marks_now)
+                                                await ws_send_json({
+                                                    "realtimeInput": {
+                                                        "video": {
+                                                            "data": base64.b64encode(frame.jpeg).decode("ascii"),
+                                                            "mimeType": "image/jpeg",
+                                                        }
                                                     }
-                                                }
-                                            }))
-                                        except Exception as exc:
-                                            log_error("live_post_tool_capture", exc)
-                                    if responses:
-                                        await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
+                                                })
+                                            except Exception as exc:
+                                                log_error("live_post_tool_capture", exc)
+                                        if responses:
+                                            await ws_send_json({"toolResponse": {"functionResponses": responses}})
+                                    finally:
+                                        tool_busy = False
+                                        awaiting_reply_since = time.monotonic()
+                                        if not self._paused.is_set():
+                                            self.on_status("Thinking")
                                     continue
 
                                 sc = data.get("serverContent")
                                 if not sc:
                                     continue
 
-                                nonlocal is_speaking
                                 model_turn = sc.get("modelTurn") or {}
                                 for part in model_turn.get("parts") or []:
                                     inline = part.get("inlineData") or {}
@@ -1859,16 +1876,9 @@ class RealTimeLiveSession:
                                         changed, _delta = compute_screen_change(last_thumb, cur_thumb)
                                     last_thumb = cur_thumb
                                     if not changed or (self._expected_app and self._expected_app.lower() not in (cur_title or "").lower()):
+                                        # Only refresh the video frame; never inject mid-turn clientContent(turnComplete=False),
+                                        # which can stall Gemini Live after a toolResponse.
                                         self._force_frame.set()
-                                        note = f"[Check] Active window: '{cur_title}'. Screen changed: {'yes' if changed else 'no'}."
-                                        if self._expected_app and self._expected_app.lower() not in (cur_title or "").lower():
-                                            note += f" Expected '{self._expected_app}' — verify before continuing."
-                                        await ws.send(json.dumps({
-                                            "clientContent": {
-                                                "turns": [{"role": "user", "parts": [{"text": note}]}],
-                                                "turnComplete": False,
-                                            }
-                                        }))
                                 except Exception as exc:
                                     log_error("watchdog", exc)
 
