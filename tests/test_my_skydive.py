@@ -410,7 +410,10 @@ def test_window_search_and_jiwa_tools():
 
 
 def test_desktop_shortcut_finds_onedrive_copy_suffix(tmp_path):
-    from freefall.my_skydive.live_session import _find_desktop_shortcut, _score_shortcut_match
+    from freefall.my_skydive.shortcuts import (
+        find_desktop_shortcut as _find_desktop_shortcut,
+        score_shortcut_match as _score_shortcut_match,
+    )
 
     assert _score_shortcut_match("YouTube (1)", "youtube") > _score_shortcut_match("YouTube Music", "youtube")
     assert _score_shortcut_match("YouTube", "youtube") == 100
@@ -1131,3 +1134,69 @@ def test_hidden_som_ambiguity_mouse_nearest_and_retry_guard():
     r3 = rt.record_outcome("k2", "click_at", {"target": "Open"}, False)
     assert r1["can_retry"] is True and r2["can_retry"] is True
     assert r3["can_retry"] is False and r3["stop_and_tell_user"] is True
+
+
+def test_task_progress_blocks_premature_done_and_tracks_remaining():
+    from freefall.my_skydive.live_session import RealTimeLiveSession
+    from freefall.my_skydive.settings import AppSettings
+
+    sess = RealTimeLiveSession(
+        AppSettings(mode="do_it"),
+        on_status=lambda _s: None,
+        on_reply=lambda _r: None,
+        on_error=lambda _e: None,
+        api_key="test",
+    )
+    tasks = ["Open YouTube", "Search for Closer", "Play the song"]
+    r_run = sess._execute_tool_call("task_progress", {
+        "tasks": tasks,
+        "completed": [0],
+        "active": 1,
+        "state": "running",
+    })
+    assert r_run["ok"] is True
+    assert r_run["remaining_steps"] == ["Search for Closer", "Play the song"]
+
+    # Attempting to mark done while step 2 & 3 remain MUST be rejected
+    r_bad = sess._execute_tool_call("task_progress", {
+        "tasks": tasks,
+        "completed": [0],
+        "active": -1,
+        "state": "done",
+    })
+    assert r_bad["ok"] is False
+    assert r_bad["cannot_finish_yet"] is True
+    assert r_bad["remaining_steps"] == ["Search for Closer", "Play the song"]
+
+    # Once every step is completed, state="done" succeeds and clears state
+    r_done = sess._execute_tool_call("task_progress", {
+        "tasks": tasks,
+        "completed": [0, 1, 2],
+        "active": -1,
+        "state": "done",
+    })
+    assert r_done["ok"] is True
+    assert sess._task_items == []
+    assert sess._task_active is False
+
+
+def test_uia_worker_uses_reentrant_lock():
+    import threading
+    from freefall.my_skydive.uia_helper import PersistentUIAWorker
+
+    w = PersistentUIAWorker()
+    assert isinstance(w._lock, type(threading.RLock()))
+    # Acquiring twice in the same thread must never deadlock
+    with w._lock:
+        with w._lock:
+            assert True
+
+
+def test_app_paths_chrome_lookup_safe():
+    from pathlib import Path
+    from freefall.my_skydive.shortcuts import find_exact_app_shortcut
+
+    hit = find_exact_app_shortcut("Chrome", desktop_dirs=[], start_menu_dirs=[])
+    if hit is not None:
+        assert Path(hit).is_file()
+        assert hit.lower().endswith("chrome.exe")

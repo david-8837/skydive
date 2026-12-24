@@ -59,11 +59,7 @@ from .som import (
     format_ambiguous_question,
     get_mouse_norm_position,
 )
-from .shortcuts import (
-    find_desktop_shortcut as _find_desktop_shortcut,
-    find_exact_app_shortcut,
-    score_shortcut_match as _score_shortcut_match,
-)
+from .shortcuts import find_exact_app_shortcut
 from .sketches import AVAILABLE_SKETCHES, build_sketch
 from .sounds import play_cue
 from .system_controls import get_system_info, media_control, open_quick_setting, set_brightness, set_volume
@@ -110,48 +106,6 @@ def _append_stream_text(existing: str, chunk: str) -> str:
         if old_key[-size:] == chunk_key[:size]:
             return old + chunk[size:]
     return old + chunk
-
-
-# Known friendly Windows app aliases for safe open_app()
-_APP_ALIASES: dict[str, str] = {
-    "notepad": "notepad.exe",
-    "calculator": "calc.exe",
-    "calc": "calc.exe",
-    "paint": "mspaint.exe",
-    "explorer": "explorer.exe",
-    "file explorer": "explorer.exe",
-    "files": "explorer.exe",
-    "settings": "ms-settings:",
-    "task manager": "taskmgr.exe",
-    "cmd": "cmd.exe",
-    "terminal": "wt.exe",
-    "powershell": "powershell.exe",
-    "chrome": "chrome",
-    "google chrome": "chrome",
-    "edge": "msedge",
-    "microsoft edge": "msedge",
-    "brave": "brave",
-    "firefox": "firefox",
-    "word": "winword",
-    "excel": "excel",
-    "powerpoint": "powerpnt",
-    "vscode": "code",
-    "vs code": "code",
-    "spotify": "spotify",
-    "snipping tool": "ms-screenclip:",
-    "vlc": "vlc",
-    "outlook": "outlook",
-    "teams": "msteams:",
-    "android studio": "studio64",
-    "youtube": "https://www.youtube.com",
-    "youtube music": "https://music.youtube.com",
-    "gmail": "https://mail.google.com",
-    "github": "https://github.com",
-    "whatsapp": "https://web.whatsapp.com",
-}
-
-
-# Shortcut discovery moved to shortcuts.py (re-exported above as _find_desktop_shortcut / _score_shortcut_match).
 
 
 def build_live_tools(mode: str) -> list[ToolSpec]:
@@ -630,6 +584,8 @@ class RealTimeLiveSession:
         self._task_active = False
         self._last_task_ts = 0.0
         self._expected_app = ""
+        self._task_items: list[str] = []
+        self._task_completed: list[int] = []
 
     @property
     def paused(self) -> bool:
@@ -718,6 +674,22 @@ class RealTimeLiveSession:
             state = str(args.get("state", "running")).lower()
             if state not in {"running", "done", "failed"} or active < -1 or active >= len(tasks):
                 return {"ok": False, "error": "Invalid checklist state or active task."}
+            remaining = [tasks[i] for i in range(len(tasks)) if i not in completed]
+            # Code-level multi-step guard: never allow marking a checklist "done" while steps remain unfinished.
+            if state == "done" and remaining:
+                self._task_active = True
+                self._last_task_ts = time.monotonic()
+                self._task_items = tasks
+                self._task_completed = completed
+                return {
+                    "ok": False,
+                    "cannot_finish_yet": True,
+                    "remaining_steps": remaining,
+                    "error": (
+                        f"Cannot mark task done yet! Unfinished step(s): {', '.join(remaining)}. "
+                        f"Do NOT tell the user it is done — execute '{remaining[0]}' now."
+                    ),
+                }
             payload = {
                 "tasks": tasks,
                 "completed": completed,
@@ -728,12 +700,16 @@ class RealTimeLiveSession:
             if state == "running":
                 self._task_active = True
                 self._last_task_ts = time.monotonic()
+                self._task_items = tasks
+                self._task_completed = completed
             else:
                 self._task_active = False
                 self._expected_app = ""
+                self._task_items = []
+                self._task_completed = []
             if self.on_task_progress:
                 self.on_task_progress(payload)
-            return {"ok": True, "result": "Checklist updated."}
+            return {"ok": True, "result": "Checklist updated.", "remaining_steps": remaining}
 
         if name == "show_numbers":
             raw_items = list_interactive_elements(screen_w=self.screen_w, screen_h=self.screen_h, max_items=130)
@@ -1747,10 +1723,22 @@ class RealTimeLiveSession:
                                                 self._last_task_ts = time.monotonic()
                                                 result = dict(result)
                                                 result.setdefault("active_window", get_active_window_title())
-                                                result["next_step_rule"] = (
-                                                    "Step complete. Updated screen frame attached. "
-                                                    "Check active_window and screen_changed, then execute the next remaining step if any."
-                                                )
+                                                rem_steps = [
+                                                    self._task_items[i]
+                                                    for i in range(len(self._task_items))
+                                                    if i not in self._task_completed
+                                                ]
+                                                if rem_steps:
+                                                    result["remaining_steps"] = rem_steps
+                                                    result["next_step_rule"] = (
+                                                        f"Step complete. Do NOT reply 'Done' yet! Remaining step(s): {', '.join(rem_steps)}. "
+                                                        f"Check active_window and screen_changed, then execute '{rem_steps[0]}' now."
+                                                    )
+                                                else:
+                                                    result["next_step_rule"] = (
+                                                        "Step complete. Updated screen frame attached. "
+                                                        "Check active_window and screen_changed, then execute the next remaining step if any."
+                                                    )
                                             responses.append({"id": call_id, "name": fname, "response": result})
                                         # Push a fresh screen frame BEFORE toolResponse so Gemini immediately sees the new UI for step 2+!
                                         if did_ui_action and not self._stop_event.is_set() and not self._paused.is_set():

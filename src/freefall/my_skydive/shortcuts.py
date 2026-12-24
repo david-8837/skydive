@@ -139,6 +139,46 @@ _EXACT_BUILTIN_APPS: dict[str, str] = {
 }
 
 
+_EXACT_APP_EXES: dict[str, tuple[str, ...]] = {
+    "chrome": ("chrome.exe",),
+    "google chrome": ("chrome.exe",),
+    "edge": ("msedge.exe",),
+    "microsoft edge": ("msedge.exe",),
+    "brave": ("brave.exe",),
+    "firefox": ("firefox.exe",),
+    "vscode": ("code.exe",),
+    "vs code": ("code.exe",),
+    "word": ("winword.exe",),
+    "excel": ("excel.exe",),
+    "powerpoint": ("powerpnt.exe",),
+    "outlook": ("outlook.exe",),
+    "vlc": ("vlc.exe",),
+}
+
+
+def _find_app_path_exe(exe_name: str) -> str | None:
+    """Look up an exact installed executable via Windows App Paths registry."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            subkey = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}"
+            try:
+                with winreg.OpenKey(root, subkey) as key:
+                    val, _typ = winreg.QueryValueEx(key, "")
+                    if val:
+                        clean = str(val).strip().strip('"')
+                        if Path(clean).is_file():
+                            return clean
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return None
+
+
 def find_exact_app_shortcut(
     name: str,
     *,
@@ -148,7 +188,8 @@ def find_exact_app_shortcut(
     """Strict exact-only app lookup (never fuzzy-guesses a different app).
 
     Matches exact shortcut names including copy suffixes like 'YouTube (1).lnk'
-    (score >= 98), or exact built-in Windows apps. Returns None if no exact match.
+    (score >= 98), exact built-in Windows apps, or exact Windows App Paths executables.
+    Returns None if no exact match exists.
     """
     q = (name or "").strip().lower()
     if not q or len(q) < 2:
@@ -184,4 +225,11 @@ def find_exact_app_shortcut(
     hit = _exact_in_dirs(start_menu_dirs, recursive=True)
     if hit:
         return hit
-    return _EXACT_BUILTIN_APPS.get(q)
+    builtin = _EXACT_BUILTIN_APPS.get(q)
+    if builtin:
+        return builtin
+    for exe_name in _EXACT_APP_EXES.get(q, ()):
+        exe_path = _find_app_path_exe(exe_name)
+        if exe_path:
+            return exe_path
+    return None

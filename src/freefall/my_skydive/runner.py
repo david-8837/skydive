@@ -11,7 +11,7 @@ from typing import Callable, Sequence
 
 from ..config import Config
 from ..providers import get_provider
-from ..providers.base import Frame, Message, ProviderError
+from ..providers.base import Frame, Message
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini_live import GeminiLiveProvider
 from .executor import ActionOp, parse_action_commands

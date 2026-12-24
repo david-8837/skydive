@@ -266,7 +266,7 @@ class PersistentUIAWorker:
 
     def __init__(self) -> None:
         self._proc: subprocess.Popen | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._ready = False
 
     def warm_up(self) -> None:
@@ -381,9 +381,10 @@ class PersistentUIAWorker:
         q = (query or "").strip()
         if not q or sys.platform != "win32":
             return None
-        with self._lock:
+        if not self._ready:
             if not self._ensure_started():
                 return None
+        with self._lock:
             if not self._proc or not self._proc.stdin or not self._proc.stdout:
                 return None
             try:

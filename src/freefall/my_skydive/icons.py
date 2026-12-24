@@ -6,7 +6,6 @@ resolution, then downsamples with LANCZOS for razor-sharp anti-aliasing.
 
 from __future__ import annotations
 
-import math
 from PIL import Image, ImageDraw
 
 

@@ -11,7 +11,6 @@ from __future__ import annotations
 import ctypes
 import sys
 import tkinter as tk
-from ctypes import wintypes
 from pathlib import Path
 from typing import Callable
 
